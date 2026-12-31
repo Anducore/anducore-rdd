@@ -60,3 +60,22 @@ type ConnectionResponse struct {
 type ErrorResponse struct {
 	Error string `json:"error"`
 }
+
+// BackendInfo describes a registered rclone backend for dynamic forms.
+type BackendInfo struct {
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Options     []BackendOption `json:"options"`
+}
+
+// BackendOption is one configurable field of a backend.
+type BackendOption struct {
+	Name       string   `json:"name"`
+	Help       string   `json:"help"`
+	Default    any      `json:"default,omitempty"`
+	Required   bool     `json:"required,omitempty"`
+	IsPassword bool     `json:"is_password,omitempty"`
+	Advanced   bool     `json:"advanced,omitempty"`
+	Sensitive  bool     `json:"sensitive,omitempty"`
+	Examples   []string `json:"examples,omitempty"`
+}

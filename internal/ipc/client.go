@@ -155,3 +155,12 @@ func (c *Client) SaveConnection(name string, req ConnectionRequest) (*Connection
 func (c *Client) DeleteConnection(name string) error {
 	return c.do("DELETE", "/v1/connections/"+name, nil, nil)
 }
+
+// Backends lists registered rclone backends with their option metadata.
+func (c *Client) Backends() ([]BackendInfo, error) {
+	var out []BackendInfo
+	if err := c.do("GET", "/v1/backends", nil, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

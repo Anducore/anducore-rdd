@@ -58,6 +58,22 @@ func run(args []string) error {
 		return cmdUnmount(args[1:])
 	case "conn":
 		return cmdConn(args[1:])
+	case "backends":
+		c, err := ipc.DialOrSpawn()
+		if err != nil {
+			return err
+		}
+		list, err := c.Backends()
+		if err != nil {
+			return err
+		}
+		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "NAME\tDESCRIPTION")
+		for _, b := range list {
+			fmt.Fprintf(w, "%s\t%s\n", b.Name, b.Description)
+		}
+		w.Flush()
+		return nil
 	case "help", "--help", "-h":
 		usage()
 		return nil
@@ -231,6 +247,7 @@ Usage:
   rdd mount <remote> <mountpoint> [flags]     mount a remote spec
   rdd mount --conn <name> <mountpoint>        mount a saved connection
   rdd unmount <id>                            unmount
+  rdd backends                                list supported providers
   rdd conn list                               list saved connections
   rdd conn add <name> -t <type> [-o k=v]... [-s k=v]...
   rdd conn remove <name>

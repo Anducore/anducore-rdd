@@ -13,6 +13,8 @@ import (
 	"os"
 	"time"
 
+	"github.com/rclone/rclone/fs"
+
 	"github.com/Superard/anducore-rdd/internal/config"
 	"github.com/Superard/anducore-rdd/internal/mount"
 	"github.com/Superard/anducore-rdd/internal/providers"
@@ -44,6 +46,7 @@ func NewServer(mgr *mount.Manager, store *providers.Store) *Server {
 	mux.HandleFunc("GET /v1/connections", s.hListConns)
 	mux.HandleFunc("PUT /v1/connections/{name}", s.hPutConn)
 	mux.HandleFunc("DELETE /v1/connections/{name}", s.hDelConn)
+	mux.HandleFunc("GET /v1/backends", s.hBackends)
 	s.srv = &http.Server{Handler: s.auth(mux), ReadHeaderTimeout: 10 * time.Second}
 	return s
 }
@@ -304,6 +307,38 @@ func (s *Server) hDelConn(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// hBackends exposes registered rclone backends so clients (GUI) can
+// build dynamic connection forms.
+func (s *Server) hBackends(w http.ResponseWriter, r *http.Request) {
+	out := make([]BackendInfo, 0, len(fs.Registry))
+	for _, ri := range fs.Registry {
+		if ri.Hide {
+			continue
+		}
+		bi := BackendInfo{Name: ri.Name, Description: ri.Description}
+		for _, o := range ri.Options {
+			if o.Hide == fs.OptionHideConfigurator || o.Hide == fs.OptionHideBoth {
+				continue
+			}
+			bo := BackendOption{
+				Name:       o.Name,
+				Help:       o.Help,
+				Default:    o.Default,
+				Required:   o.Required,
+				IsPassword: o.IsPassword,
+				Advanced:   o.Advanced,
+				Sensitive:  o.Sensitive,
+			}
+			for _, ex := range o.Examples {
+				bo.Examples = append(bo.Examples, ex.Value)
+			}
+			bi.Options = append(bi.Options, bo)
+		}
+		out = append(out, bi)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // secretKey namespaces vault entries per connection.
