@@ -261,8 +261,11 @@ mnt.Unmount()    // desmonta
 - **Fase 0 — Fundação ✅ (2026-12-31):** repo git, monorepo Go, decisão A
   (rclone embutido), spike validado: mount local `T:` e SFTP remoto `U:`
   com leitura/escrita. `internal/mount` (Manager) funcional.
-- **Fase 1 — MVP Windows:** daemon + mount SMB/SFTP/FTP + letra de unidade
-  por usuário; CLI mínimo; GUI de conexões; cofre de credenciais.
+- **Fase 1 — MVP Windows (parcial ✅ 2026-12-31):** daemon `serve` + IPC
+  API + CLI (`status/mounts/mount/unmount/conn/backends`), mount de
+  conexões salvas com segredos no vault, auto-spawn do daemon, serviço
+  Windows (esqueleto), CI verde nas 3 plataformas. Falta: GUI, OAuth,
+  `service install` real (precisa admin/UAC).
 - **Fase 2 — Nuvem + modo disco:** OAuth (OneDrive, GDrive, Mega, SharePoint);
   serviço SYSTEM + montagem "disco local" para todos os usuários.
 - **Fase 3 — Linux:** port daemon (systemd, FUSE3, Secret Service), pacotes.
