@@ -324,6 +324,11 @@ CI: `.github/workflows/ci.yml` — windows+ubuntu com `cmount`, macOS stub.
       **decidido: A**, validado por spike (§3.1).
 - [ ] OAuth: criar e aprovar apps Anducore no Google Cloud e Entra ID
       (verificação de app Google pode levar semanas — iniciar cedo).
+      **Bloqueado no usuário** — requer contas/consoles pessoais.
+- [ ] Testar `rdd-daemon service install` como admin (UAC) e validar
+      mount "disco local" como SYSTEM. **Bloqueado no usuário.**
+- [ ] Mover repo para fora do OneDrive (risco de corrupção do `.git` por
+      sync) — sugiro `C:\dev\anducore-rdd`. **Decisão do usuário.**
 - [ ] Assinatura de código: custos de certificado Authenticode + Apple
       Developer Program (~USD 99/ano).
 - [ ] Performance: WinFsp+rclone tem overhead; benchmark vs RaiDrive;
@@ -334,5 +339,8 @@ CI: `.github/workflows/ci.yml` — windows+ubuntu com `cmount`, macOS stub.
 
 - Idioma de código e comentários: **inglês**; docs voltadas ao usuário: PT-BR/EN.
 - Commits: Conventional Commits. Branches: `main` + feature branches.
-- CI (a configurar): GitHub Actions — build/test nas 3 plataformas.
+- CI: GitHub Actions `.github/workflows/ci.yml` — build/test nas 3
+  plataformas (win+linux com `cmount`, macOS stub). VERDE em 2026-12-31.
+  Armadilha resolvida: no git-bash do runner, `$PWD` é MSYS-style —
+  usar `pwd -W` para paths que o gcc MinGW recebe.
 - Dependências novas: preferir versões com >7 dias de publicação.
