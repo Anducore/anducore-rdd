@@ -36,6 +36,43 @@ Referência de mercado: **RaiDrive**. Não copiar! (ver §6).
 | 2026-12-31 | **GUI: Wails** (webview nativo + Go) | Mantém monorepo em Go; UI moderna com frontend web. Alternativa futura: Tauri, se a UI exigir. |
 | 2026-12-31 | **Licença: Open Source (GPLv3)** | Permite usar WinFsp (GPLv3) sem custo de licença comercial. Se mudar para closed-source, comprar licença WinFsp (~USD 490/dev/ano — confirmar valor atual). |
 | 2026-12-31 | **MVP: Windows primeiro** | Maior mercado do nicho (público RaiDrive). Arquitetura cross-platform desde o início, mas Linux/macOS entram após validação. |
+| 2026-12-31 | **Repo: github.com/Superard/anducore-rdd** | Público, branch `main`. `gh` autenticado como Superard, git ops via SSH. Identidade de commit local: `Andre Ricardo Duarte <support@anducore.com>`. |
+
+## 2.1 Ambiente de desenvolvimento (máquina Windows de andre)
+
+> ATENÇÃO: o repositório vive dentro do **OneDrive**
+> (`C:\Users\andre\OneDrive\Clientes\Anducore\RDD`). Sync do OneDrive pode
+> corromper/duplicar `.git` — considerar mover para fora do OneDrive ou
+> excluir `.git` do sync.
+
+| Ferramenta | Versão | Local / nota |
+|---|---|---|
+| Go | 1.27.5 windows/amd64 | no PATH |
+| git | 2.56.1 | no PATH |
+| gh CLI | 2.108.0 | `C:\Program Files\GitHub CLI\gh.exe` (fora do PATH do bash; autenticado como Superard via keyring) |
+| gcc | MinGW-w64 UCRT 16.2.0 (WinLibs POSIX) | `C:\Users\andre\AppData\Local\Microsoft\WinGet\Packages\BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe\mingw64\bin` |
+| WinFsp runtime | 2.2.26323 | instalado via winget (driver ativo, `C:\Program Files (x86)\WinFsp\bin`) |
+| WinFsp dev files | 2.2 | `C:\Users\andre\opt\winfsp\inc` e `...\lib` — ver nota abaixo |
+| Node | 26.15.1 | para frontend Wails depois |
+| Wails CLI | — | instalar quando chegar na Fase da GUI: `go install github.com/wailsapp/wails/v2/cmd/wails@latest` |
+
+**WinFsp dev files — descoberta importante:** o MSI do WinFsp instalado pelo
+winget NÃO inclui headers/libs (só runtime). Extrair sem elevação com:
+`msiexec /a winfsp.msi /qn TARGETDIR=<dir>` → copiar `DYNAMIC\inc` e
+`DYNAMIC\lib`. (msiexec /i é bloqueado por política sem admin.)
+
+**Build CGO no Windows — variáveis obrigatórias nesta máquina** (cgofuse
+inclui `<fuse_common.h>`, portanto o -I aponta para `inc\fuse`, não `inc`):
+
+```sh
+export PATH="/c/Users/andre/AppData/Local/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin:$PATH"
+export CGO_ENABLED=1
+export CGO_CFLAGS="-IC:/Users/andre/opt/winfsp/inc/fuse"
+export CGO_LDFLAGS="-LC:/Users/andre/opt/winfsp/lib -lwinfsp-x64"
+```
+
+Verificado 2026-12-31: `github.com/winfsp/cgofuse v1.6.0` compila e roda com
+essa config. |
 
 ## 3. Arquitetura
 
@@ -176,13 +213,21 @@ RDD/
 
 ## 9. Comandos
 
-_(preencher conforme o scaffold for criado — ex.: `make build`, `make test`,
-`wails dev`, `wails build`)_
+```sh
+go build ./...        # compila tudo (sem CGO até o mount engine chegar)
+go vet ./...          # lint básico
+gofmt -l .            # deve imprimir nada
+go test ./...         # testes
+make build            # binários em bin/
+```
+
+Com CGO/WinFsp (mount engine no Windows): exportar antes as variáveis da
+§2.1.
 
 ## 10. Riscos e pontos abertos
 
-- [ ] Confirmar termos atuais da licença WinFsp GPLv3 p/ redistribuição do
-      driver no instalador OSS.
+- [x] Licença WinFsp GPLv3 p/ redistribuição do driver no instalador OSS —
+      resolvido pela escolha GPLv3 do projeto (revisitar se mudar p/ comercial).
 - [ ] macFUSE: licença restringe redistribuição comercial; OSS ok? Avaliar
       FUSE-T como caminho principal no macOS.
 - [ ] rclone embutido como lib (A) vs `rclone rc` subprocesso (B) — spike Fase 0.
