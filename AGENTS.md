@@ -39,12 +39,17 @@ Referência de mercado: **RaiDrive**. Não copiar! (ver §6).
 | 2026-12-31 | **Repo: github.com/Superard/anducore-rdd** | Público, branch `main`. `gh` autenticado como Superard, git ops via SSH. Identidade de commit local: `Andre Ricardo Duarte <support@anducore.com>`. |
 | 2026-12-31 | **Integração rclone: biblioteca embutida (opção A)** — CONFIRMADA | Spike validou mount local e remoto (SFTP) end-to-end. Ver §3.1. |
 
-## 2.1 Ambiente de desenvolvimento (máquina Windows de andre)
+## 2.1 Ambiente de desenvolvimento
 
-> ATENÇÃO: o repositório vive dentro do **OneDrive**
-> (`C:\Users\andre\OneDrive\Clientes\Anducore\RDD`). Sync do OneDrive pode
-> corromper/duplicar `.git` — considerar mover para fora do OneDrive ou
-> excluir `.git` do sync.
+**Multi-máquina (decisão 2026-12-31):** um clone por computador,
+sincronizado via GitHub (push/pull) — NÃO trabalhar o repo dentro de
+pasta sincronizada (OneDrive) nem em share SMB (git+SMB = locking frágil,
+lento, falha offline). Máquina nova: `scripts/bootstrap-windows.sh` +
+`source scripts/dev-env.sh` (paths autodetectados).
+
+> Repo atual ainda está em `C:\Users\andre\OneDrive\Clientes\Anducore\RDD`
+> (OneDrive) na máquina de andre — migrar para clone limpo quando
+> conveniente.
 
 | Ferramenta | Versão | Local / nota |
 |---|---|---|
@@ -327,8 +332,10 @@ CI: `.github/workflows/ci.yml` — windows+ubuntu com `cmount`, macOS stub.
       **Bloqueado no usuário** — requer contas/consoles pessoais.
 - [ ] Testar `rdd-daemon service install` como admin (UAC) e validar
       mount "disco local" como SYSTEM. **Bloqueado no usuário.**
-- [ ] Mover repo para fora do OneDrive (risco de corrupção do `.git` por
-      sync) — sugiro `C:\dev\anducore-rdd`. **Decisão do usuário.**
+- [x] Multi-máquina: resolvido via clone por máquina + GitHub
+      (§2.1). Pasta sincronizada/SMB descartados. Falta só migrar o
+      clone atual desta máquina para fora do OneDrive quando o usuário
+      quiser.
 - [ ] Assinatura de código: custos de certificado Authenticode + Apple
       Developer Program (~USD 99/ano).
 - [ ] Performance: WinFsp+rclone tem overhead; benchmark vs RaiDrive;
