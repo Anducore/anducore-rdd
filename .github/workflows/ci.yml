@@ -46,7 +46,8 @@ jobs:
         run: |
           if [ -n "${{ matrix.tags }}" ]; then
             if [ "${{ runner.os }}" = "Windows" ]; then
-              export CGO_CFLAGS="-DFUSE_USE_VERSION=28 -I$PWD/third_party/winfsp/inc/fuse"
+              # pwd -W returns a Windows-style path (C:/...) that MinGW gcc understands
+              export CGO_CFLAGS="-DFUSE_USE_VERSION=28 -I$(pwd -W)/third_party/winfsp/inc/fuse"
             fi
             go build -tags ${{ matrix.tags }} -o bin/rdd-daemon ./cmd/rdd-daemon
           else

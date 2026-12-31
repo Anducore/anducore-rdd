@@ -9,31 +9,72 @@ Two mount modes:
 - **Local disk** (system-wide): mounted by the RDD system service, visible to
   every user of the machine and behaving like a real local disk.
 
-Planned providers include SMB/CIFS, FTP(S), SFTP, WebDAV, S3-compatible,
-OneDrive, SharePoint, Google Drive, Mega, Dropbox and more (backed by the
-rclone backend ecosystem).
+Providers (rclone-backed): SMB/CIFS, FTP(S), SFTP, WebDAV, S3-compatible,
+OneDrive/SharePoint, Google Drive, Mega, Dropbox — plus `crypt` for
+client-side encryption. More rclone backends can be enabled in
+`internal/providers/backends.go`.
 
-## Status
+## Architecture
 
-Early scaffold — see `AGENTS.md` for the development plan and roadmap.
+```
+rdd (CLI) ──┐
+            ├─► loopback HTTP + bearer token ─► rdd-daemon (service)
+GUI (soon) ─┘                                   ├─ mount engine: rclone vfs + cgofuse → WinFsp/FUSE
+                                                ├─ connections.json (profiles)
+                                                └─ OS secret store (credentials)
+```
+
+## Quick start (dev, Windows)
+
+```sh
+source scripts/dev-env.sh                        # gcc + WinFsp + CGO flags
+go build -tags cmount -o bin/rdd-daemon ./cmd/rdd-daemon
+go build -o bin/rdd ./cmd/rdd
+
+# mount a local folder (no daemon needed)
+bin/rdd-daemon mount C:\some\folder T: -volname Teste
+
+# or the full daemon flow (rdd auto-spawns the daemon)
+bin/rdd conn add rebex -t sftp -o host=test.rebex.net -o user=demo -s pass=password
+bin/rdd mount --conn rebex U: --net --volname Rebex
+bin/rdd mounts
+bin/rdd unmount U:
+bin/rdd status
+bin/rdd backends                                 # provider option metadata
+```
+
+## System service (local disk mode)
+
+```sh
+bin/rdd-daemon service install    # admin: registers AnducoreRDD service
+bin/rdd-daemon service remove
+bin/rdd-daemon serve --system     # manual system-mode run (ProgramData)
+```
 
 ## Layout
 
 ```
 cmd/rdd         CLI client
-cmd/rdd-daemon  system service (mount engine, credentials, IPC)
-internal/       mount, providers, vault, ipc, service
-packaging/      installers per OS
+cmd/rdd-daemon  daemon/service (mount engine, IPC API, credentials)
+internal/
+  mount         MountManager (rclone vfs + mountlib, cmount build tag)
+  providers     connection profiles + rclone backend registration
+  vault         OS secret store (go-keyring)
+  ipc           daemon<->client loopback API + discovery + autospawn
+  service       Windows service / (systemd, launchd stubs)
+  config        per-user and system data dirs
+third_party/    vendored WinFsp headers (GPLv3)
+scripts/        dev-env.sh and helpers
+packaging/      installers (TODO)
 ```
 
-## Build
+## Build requirements
 
-```sh
-go build ./...        # or: make build
-```
-
-Requires Go ≥ 1.27. CGO + a C toolchain (MinGW-w64 on Windows) and WinFsp are
-required once the mount engine lands.
+- Go ≥ 1.27, CGO, C toolchain (MinGW-w64 on Windows)
+- `-tags cmount` for the mount engine (stub backend without it)
+- Runtime: WinFsp (Windows), libfuse (Linux), macFUSE/FUSE-T (macOS)
+- Build-only needs FUSE headers — WinFsp headers are vendored in
+  `third_party/winfsp/inc` (cgofuse loads the DLL at runtime).
 
 ## License
 
