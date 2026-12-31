@@ -19,7 +19,7 @@ cat <<'DONE'
 === Done ===
 Next steps (new terminal, so PATH updates apply):
 
-  git clone git@github.com:Superard/anducore-rdd.git
+  git clone git@github.com:anducore/anducore-rdd.git
   cd anducore-rdd
   source scripts/dev-env.sh        # adjust WinLibs path if version changed
   go build -tags cmount -o bin/rdd-daemon ./cmd/rdd-daemon

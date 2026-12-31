@@ -3,7 +3,7 @@
 // Loopback HTTP on 127.0.0.1 + random bearer token in daemon.json.
 package ipc
 
-import "github.com/Superard/anducore-rdd/internal/mount"
+import "github.com/anducore/anducore-rdd/internal/mount"
 
 // DaemonInfo is written to daemon.json while the daemon runs;
 // clients read it to find the address and token.

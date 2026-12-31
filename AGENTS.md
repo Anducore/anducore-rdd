@@ -36,7 +36,7 @@ Referência de mercado: **RaiDrive**. Não copiar! (ver §6).
 | 2026-12-31 | **GUI: Wails** (webview nativo + Go) | Mantém monorepo em Go; UI moderna com frontend web. Alternativa futura: Tauri, se a UI exigir. |
 | 2026-12-31 | **Licença: Open Source (GPLv3)** | Permite usar WinFsp (GPLv3) sem custo de licença comercial. Se mudar para closed-source, comprar licença WinFsp (~USD 490/dev/ano — confirmar valor atual). |
 | 2026-12-31 | **MVP: Windows primeiro** | Maior mercado do nicho (público RaiDrive). Arquitetura cross-platform desde o início, mas Linux/macOS entram após validação. |
-| 2026-12-31 | **Repo: github.com/Superard/anducore-rdd** | Público, branch `main`. `gh` autenticado como Superard, git ops via SSH. Identidade de commit local: `Andre Ricardo Duarte <support@anducore.com>`. |
+| 2026-12-31 | **Repo: github.com/anducore/anducore-rdd** | Público, branch `main`. `gh` autenticado como Anducore, git ops via SSH. Identidade de commit local: `Andre Ricardo Duarte <support@anducore.com>`. |
 | 2026-12-31 | **Integração rclone: biblioteca embutida (opção A)** — CONFIRMADA | Spike validou mount local e remoto (SFTP) end-to-end. Ver §3.1. |
 
 ## 2.1 Ambiente de desenvolvimento
@@ -47,15 +47,14 @@ pasta sincronizada (OneDrive) nem em share SMB (git+SMB = locking frágil,
 lento, falha offline). Máquina nova: `scripts/bootstrap-windows.sh` +
 `source scripts/dev-env.sh` (paths autodetectados).
 
-> Repo atual ainda está em `C:\Users\andre\OneDrive\Clientes\Anducore\RDD`
-> (OneDrive) na máquina de andre — migrar para clone limpo quando
-> conveniente.
+> Repo na máquina de andre: `C:\dev\anducore\RDD` (fora do OneDrive desde
+> 2026-12-31). Perfil GitHub renomeado de `Superard` para `Anducore`.
 
 | Ferramenta | Versão | Local / nota |
 |---|---|---|
 | Go | 1.27.5 windows/amd64 | no PATH |
 | git | 2.56.1 | no PATH |
-| gh CLI | 2.108.0 | `C:\Program Files\GitHub CLI\gh.exe` (fora do PATH do bash; autenticado como Superard via keyring) |
+| gh CLI | 2.108.0 | `C:\Program Files\GitHub CLI\gh.exe` (fora do PATH do bash; autenticado como Anducore via keyring) |
 | gcc | MinGW-w64 UCRT 16.2.0 (WinLibs POSIX) | `C:\Users\andre\AppData\Local\Microsoft\WinGet\Packages\BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe\mingw64\bin` |
 | WinFsp runtime | 2.2.26323 | instalado via winget (driver ativo, `C:\Program Files (x86)\WinFsp\bin`) |
 | WinFsp dev files | 2.2 | `C:\Users\andre\opt\winfsp\inc` e `...\lib` — ver nota abaixo |

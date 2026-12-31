@@ -12,7 +12,7 @@ import (
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/fs/config/obscure"
 
-	"github.com/Superard/anducore-rdd/internal/config"
+	"github.com/anducore/anducore-rdd/internal/config"
 )
 
 // Profile is a named remote storage connection.

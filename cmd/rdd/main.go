@@ -9,8 +9,8 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"github.com/Superard/anducore-rdd/internal/ipc"
-	"github.com/Superard/anducore-rdd/internal/mount"
+	"github.com/anducore/anducore-rdd/internal/ipc"
+	"github.com/anducore/anducore-rdd/internal/mount"
 )
 
 func main() {

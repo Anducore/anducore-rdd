@@ -15,10 +15,10 @@ import (
 
 	"github.com/rclone/rclone/fs"
 
-	"github.com/Superard/anducore-rdd/internal/config"
-	"github.com/Superard/anducore-rdd/internal/mount"
-	"github.com/Superard/anducore-rdd/internal/providers"
-	"github.com/Superard/anducore-rdd/internal/vault"
+	"github.com/anducore/anducore-rdd/internal/config"
+	"github.com/anducore/anducore-rdd/internal/mount"
+	"github.com/anducore/anducore-rdd/internal/providers"
+	"github.com/anducore/anducore-rdd/internal/vault"
 )
 
 // Version is reported via /v1/status.

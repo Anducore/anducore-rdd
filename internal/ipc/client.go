@@ -9,7 +9,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/Superard/anducore-rdd/internal/mount"
+	"github.com/anducore/anducore-rdd/internal/mount"
 )
 
 // Client talks to a running daemon.

@@ -1,4 +1,4 @@
-module github.com/Superard/anducore-rdd
+module github.com/anducore/anducore-rdd
 
 go 1.27
 

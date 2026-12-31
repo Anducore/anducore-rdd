@@ -13,11 +13,11 @@ import (
 
 	"github.com/rclone/rclone/fs/config/obscure"
 
-	"github.com/Superard/anducore-rdd/internal/config"
-	"github.com/Superard/anducore-rdd/internal/ipc"
-	"github.com/Superard/anducore-rdd/internal/mount"
-	"github.com/Superard/anducore-rdd/internal/providers" // registers rclone backends
-	"github.com/Superard/anducore-rdd/internal/service"
+	"github.com/anducore/anducore-rdd/internal/config"
+	"github.com/anducore/anducore-rdd/internal/ipc"
+	"github.com/anducore/anducore-rdd/internal/mount"
+	"github.com/anducore/anducore-rdd/internal/providers" // registers rclone backends
+	"github.com/anducore/anducore-rdd/internal/service"
 )
 
 func main() {

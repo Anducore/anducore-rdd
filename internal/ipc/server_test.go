@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Superard/anducore-rdd/internal/mount"
-	"github.com/Superard/anducore-rdd/internal/providers"
+	"github.com/anducore/anducore-rdd/internal/mount"
+	"github.com/anducore/anducore-rdd/internal/providers"
 )
 
 func testServer(t *testing.T) (*httptest.Server, string) {
