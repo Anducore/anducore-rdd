@@ -87,8 +87,8 @@ compila com ele). Sem o tag, `internal/mount` usa stub → mounts falham com
 ┌─────────────────┐  ┌─────────────────┐
 │   GUI (Wails)   │  │   CLI (rdd)     │        ← por usuário
 └────────┬────────┘  └────────┬────────┘
-         │   IPC local (gRPC/HTTP em loopback   │
-         │   ou named pipe/socket, c/ token)   │
+         │   IPC local: HTTP 127.0.0.1:PORTA-   │
+         │   ALEATÓRIA + Bearer token           │
 ┌────────▼────────────────────────────────────┐
 │            rdd-daemon (serviço)             │
 │  • gerenciador de conexões/montagens        │
@@ -154,6 +154,27 @@ mnt.Unmount()    // desmonta
   `known_hosts_file` ou `sftp-pin-host-key` (TODO segurança).
 - ⚠️ cgofuse inicia um "service" WinFsp interno por mount — o nome do serviço
   deriva do nome do binário (apareceu "The service rdd-daemon has been started").
+
+### 3.2 IPC implementado (Fase 1)
+
+- Daemon: `rdd-daemon serve` → HTTP em `127.0.0.1:0` (porta aleatória),
+  token Bearer aleatório de 24 bytes. Endereço+token persistidos em
+  `daemon.json` (0600) no dir de dados por usuário.
+- Dir de dados: `internal/config` → `%LOCALAPPDATA%\Anducore\RDD`
+  (UserCacheDir). Arquivos: `daemon.json`, `connections.json`.
+- Endpoints: `GET /v1/status` · `GET /v1/mounts` · `POST /v1/mounts` ·
+  `DELETE /v1/mounts/{id}` · `GET /v1/connections` ·
+  `PUT /v1/connections/{name}` · `DELETE /v1/connections/{name}`.
+- Perfis (`providers.Profile`): JSON com type rclone + options; segredos
+  NUNCA no arquivo — só nomes de campos (`secrets: {pass: true}`); valores
+  no vault (`conn.<nome>.<campo>`).
+- `Profile.Remote(secrets)` monta a connection string `:type,k=v,...:root`;
+  campos `IsPassword` do backend são obscure() automaticamente.
+- Shutdown do daemon: remove daemon.json + desmonta tudo.
+- TODO segurança IPC: hoje qualquer processo do mesmo usuário pode ler
+  daemon.json e usar a API (0600 ajuda vs outros usuários). Para o modo
+  "disco local" (daemon como SYSTEM), endurecer: named pipe com ACL /
+  verificar PID+token assinado.
 
 ### Notas de montagem por plataforma (para não redescobrir)
 
