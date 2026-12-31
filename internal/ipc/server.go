@@ -1,0 +1,291 @@
+package ipc
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"time"
+
+	"github.com/Superard/anducore-rdd/internal/config"
+	"github.com/Superard/anducore-rdd/internal/mount"
+	"github.com/Superard/anducore-rdd/internal/providers"
+	"github.com/Superard/anducore-rdd/internal/vault"
+)
+
+// Version is reported via /v1/status.
+const Version = "0.1.0-dev"
+
+// Server is the daemon-side IPC endpoint.
+type Server struct {
+	mgr   *mount.Manager
+	store *providers.Store
+	srv   *http.Server
+	ln    net.Listener
+	token string
+}
+
+// NewServer builds the API server over the given mount manager and
+// connection store.
+func NewServer(mgr *mount.Manager, store *providers.Store) *Server {
+	s := &Server{mgr: mgr, store: store}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v1/status", s.hStatus)
+	mux.HandleFunc("GET /v1/mounts", s.hListMounts)
+	mux.HandleFunc("POST /v1/mounts", s.hMount)
+	mux.HandleFunc("DELETE /v1/mounts/{id}", s.hUnmount)
+	mux.HandleFunc("GET /v1/connections", s.hListConns)
+	mux.HandleFunc("PUT /v1/connections/{name}", s.hPutConn)
+	mux.HandleFunc("DELETE /v1/connections/{name}", s.hDelConn)
+	s.srv = &http.Server{Handler: s.auth(mux), ReadHeaderTimeout: 10 * time.Second}
+	return s
+}
+
+// Listen binds 127.0.0.1 on a random port and writes daemon.json.
+func (s *Server) Listen() error {
+	tok := make([]byte, 24)
+	if _, err := rand.Read(tok); err != nil {
+		return err
+	}
+	s.token = hex.EncodeToString(tok)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return err
+	}
+	s.ln = ln
+
+	info := DaemonInfo{
+		Addr:    ln.Addr().String(),
+		Token:   s.token,
+		PID:     os.Getpid(),
+		Version: Version,
+	}
+	path, err := daemonInfoPath()
+	if err != nil {
+		ln.Close()
+		return err
+	}
+	data, _ := json.Marshal(info)
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		ln.Close()
+		return fmt.Errorf("write daemon info: %w", err)
+	}
+	return nil
+}
+
+// Addr returns the bound address after Listen.
+func (s *Server) Addr() string {
+	if s.ln == nil {
+		return ""
+	}
+	return s.ln.Addr().String()
+}
+
+// Serve runs until ctx is cancelled, then unmounts everything and
+// removes daemon.json.
+func (s *Server) Serve(ctx context.Context) error {
+	go func() {
+		<-ctx.Done()
+		shCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		s.srv.Shutdown(shCtx)
+	}()
+	err := s.srv.Serve(s.ln)
+	if errors.Is(err, http.ErrServerClosed) {
+		err = nil
+	}
+	if p, perr := daemonInfoPath(); perr == nil {
+		os.Remove(p)
+	}
+	for _, m := range s.mgr.List() {
+		if uerr := s.mgr.Unmount(m.ID); uerr != nil {
+			log.Printf("unmount %s on shutdown: %v", m.ID, uerr)
+		}
+	}
+	return err
+}
+
+func (s *Server) auth(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+s.token {
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func daemonInfoPath() (string, error) { return config.File("daemon.json") }
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, code int, msg string) {
+	writeJSON(w, code, ErrorResponse{Error: msg})
+}
+
+func (s *Server) hStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, StatusResponse{
+		Version: Version,
+		PID:     os.Getpid(),
+		Mounts:  s.mgr.List(),
+	})
+}
+
+func (s *Server) hListMounts(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.mgr.List())
+}
+
+func (s *Server) hMount(w http.ResponseWriter, r *http.Request) {
+	var req MountRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	if req.MountPoint == "" {
+		writeError(w, http.StatusBadRequest, "mountpoint required")
+		return
+	}
+
+	spec := mount.Spec{
+		ID:          req.ID,
+		MountPoint:  req.MountPoint,
+		VolumeName:  req.VolumeName,
+		ReadOnly:    req.ReadOnly,
+		NetworkMode: req.NetworkMode,
+		CacheMode:   req.CacheMode,
+	}
+
+	switch {
+	case req.Remote != "":
+		spec.Remote = req.Remote
+	case req.Connection != "":
+		remote, err := s.remoteFor(req.Connection)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		spec.Remote = remote
+	default:
+		writeError(w, http.StatusBadRequest, "remote or connection required")
+		return
+	}
+	if spec.ID == "" {
+		spec.ID = spec.MountPoint
+	}
+
+	info, err := s.mgr.Mount(r.Context(), spec)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusCreated, MountResponse{Mount: info})
+}
+
+func (s *Server) hUnmount(w http.ResponseWriter, r *http.Request) {
+	if err := s.mgr.Unmount(r.PathValue("id")); err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// remoteFor resolves a saved connection into a raw rclone remote spec,
+// pulling secrets from the vault.
+func (s *Server) remoteFor(name string) (string, error) {
+	p, err := s.store.Get(name)
+	if err != nil {
+		return "", err
+	}
+	secrets := map[string]string{}
+	for k := range p.Secrets {
+		v, err := vault.Get(secretKey(name, k))
+		if err != nil {
+			return "", fmt.Errorf("connection %q: secret %q unavailable: %w", name, k, err)
+		}
+		secrets[k] = v
+	}
+	return p.Remote(secrets), nil
+}
+
+func (s *Server) hListConns(w http.ResponseWriter, r *http.Request) {
+	list, err := s.store.List()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	out := make([]ConnectionResponse, 0, len(list))
+	for _, p := range list {
+		out = append(out, ConnectionResponse{
+			Name: p.Name, Type: p.Type, Root: p.Root,
+			Options: p.Options, Secrets: p.Secrets,
+		})
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+func (s *Server) hPutConn(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	var req ConnectionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
+		return
+	}
+	if req.Type == "" {
+		writeError(w, http.StatusBadRequest, "type required")
+		return
+	}
+	p := &providers.Profile{
+		Name:    name,
+		Type:    req.Type,
+		Root:    req.Root,
+		Options: req.Options,
+		Secrets: map[string]bool{},
+	}
+	for k, v := range req.Secrets {
+		if err := vault.Set(secretKey(name, k), v); err != nil {
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		p.Secrets[k] = true
+	}
+	if len(p.Secrets) == 0 {
+		p.Secrets = nil
+	}
+	if err := s.store.Put(p); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, ConnectionResponse{
+		Name: p.Name, Type: p.Type, Root: p.Root,
+		Options: p.Options, Secrets: p.Secrets,
+	})
+}
+
+func (s *Server) hDelConn(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	p, err := s.store.Get(name)
+	if err == nil {
+		for k := range p.Secrets {
+			vault.Delete(secretKey(name, k))
+		}
+	}
+	if err := s.store.Delete(name); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// secretKey namespaces vault entries per connection.
+func secretKey(conn, field string) string { return "conn." + conn + "." + field }

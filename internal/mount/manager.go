@@ -103,8 +103,29 @@ func (m *Manager) Mount(ctx context.Context, spec Spec) (Info, error) {
 		return Info{}, fmt.Errorf("mount %q at %q: %w", spec.ID, spec.MountPoint, err)
 	}
 
+	go m.watch(spec.ID, mnt)
+
 	fs.Logf(nil, "mounted %q at %q", spec.Remote, mnt.MountPoint)
 	return m.infoFor(spec.ID, spec, mnt), nil
+}
+
+// watch removes the mount from the registry when its FUSE server exits
+// (network loss, backend failure, external unmount).
+func (m *Manager) watch(id string, mnt *mountlib.MountPoint) {
+	err := <-mnt.ErrChan
+	if err != nil {
+		fs.Logf(nil, "mount %q died: %v", id, err)
+	}
+	m.mu.Lock()
+	_, ok := m.mounts[id]
+	delete(m.mounts, id)
+	m.mu.Unlock()
+	if ok {
+		// still registered → died on its own; release VFS resources
+		if uerr := mnt.Unmount(); uerr != nil {
+			fs.Debugf(nil, "cleanup of dead mount %q: %v", id, uerr)
+		}
+	}
 }
 
 // Unmount tears down the mount with the given id.

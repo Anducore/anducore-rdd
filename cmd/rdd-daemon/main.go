@@ -13,8 +13,9 @@ import (
 
 	"github.com/rclone/rclone/fs/config/obscure"
 
+	"github.com/Superard/anducore-rdd/internal/ipc"
 	"github.com/Superard/anducore-rdd/internal/mount"
-	_ "github.com/Superard/anducore-rdd/internal/providers" // register rclone backends
+	"github.com/Superard/anducore-rdd/internal/providers" // registers rclone backends
 )
 
 func main() {
@@ -23,6 +24,11 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
+	case "serve":
+		if err := cmdServe(); err != nil {
+			fmt.Fprintln(os.Stderr, "rdd-daemon:", err)
+			os.Exit(1)
+		}
 	case "mount":
 		if err := cmdMount(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "rdd-daemon:", err)
@@ -93,10 +99,30 @@ func cmdMount(args []string) error {
 	return mgr.Unmount(spec.ID)
 }
 
+// cmdServe runs the IPC API server until interrupted.
+func cmdServe() error {
+	store, err := providers.NewStore()
+	if err != nil {
+		return err
+	}
+	mgr := mount.NewManager()
+	srv := ipc.NewServer(mgr, store)
+	if err := srv.Listen(); err != nil {
+		return err
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	fmt.Printf("rdd-daemon %s listening on %s — Ctrl+C to stop\n", ipc.Version, srv.Addr())
+	return srv.Serve(ctx)
+}
+
 func usage() {
 	fmt.Println(`rdd-daemon — Remote Data Drive system service
 
 Usage:
+  rdd-daemon serve   run the IPC API server (mounts, connections)
   rdd-daemon mount <remote> <mountpoint> [-volname NAME] [-ro] [-net] [-cache MODE]
   rdd-daemon obscure <password>  obscure a password for connection strings
   rdd-daemon version
