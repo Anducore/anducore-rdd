@@ -99,7 +99,12 @@ func NewStore() (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Store{path: path}, nil
+	return NewStoreAt(path), nil
+}
+
+// NewStoreAt creates a store at an explicit path (tests, custom configs).
+func NewStoreAt(path string) *Store {
+	return &Store{path: path}
 }
 
 func (s *Store) read() (map[string]*Profile, error) {

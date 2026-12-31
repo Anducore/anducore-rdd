@@ -30,7 +30,7 @@ func run(args []string) error {
 		fmt.Printf("rdd %s\n", ipc.Version)
 		return nil
 	case "status":
-		c, err := ipc.Dial()
+		c, err := ipc.DialOrSpawn()
 		if err != nil {
 			return err
 		}
@@ -42,7 +42,7 @@ func run(args []string) error {
 		printMounts(st.Mounts)
 		return nil
 	case "mounts":
-		c, err := ipc.Dial()
+		c, err := ipc.DialOrSpawn()
 		if err != nil {
 			return err
 		}
@@ -104,7 +104,7 @@ func cmdMount(args []string) error {
 		req.MountPoint = positional[0]
 	}
 
-	c, err := ipc.Dial()
+	c, err := ipc.DialOrSpawn()
 	if err != nil {
 		return err
 	}
@@ -120,7 +120,7 @@ func cmdUnmount(args []string) error {
 	if len(args) != 1 {
 		return fmt.Errorf("usage: rdd unmount <id>")
 	}
-	c, err := ipc.Dial()
+	c, err := ipc.DialOrSpawn()
 	if err != nil {
 		return err
 	}
@@ -138,7 +138,7 @@ func cmdConn(args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: rdd conn <list|add|remove> ...")
 	}
-	c, err := ipc.Dial()
+	c, err := ipc.DialOrSpawn()
 	if err != nil {
 		return err
 	}

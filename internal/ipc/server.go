@@ -88,6 +88,12 @@ func (s *Server) Addr() string {
 	return s.ln.Addr().String()
 }
 
+// Handler returns the authenticated HTTP handler (tests).
+func (s *Server) Handler() http.Handler { return s.srv.Handler }
+
+// SetToken overrides the auth token (tests).
+func (s *Server) SetToken(t string) { s.token = t }
+
 // Serve runs until ctx is cancelled, then unmounts everything and
 // removes daemon.json.
 func (s *Server) Serve(ctx context.Context) error {

@@ -46,6 +46,28 @@ func Dial() (*Client, error) {
 	}, nil
 }
 
+// DialOrSpawn dials a running daemon, spawning `rdd-daemon serve`
+// (detached, per-user dev mode) if none is found. A stale daemon.json
+// from a dead daemon is removed and respawned.
+func DialOrSpawn() (*Client, error) {
+	if c, err := Dial(); err == nil {
+		if _, err := c.Status(); err == nil {
+			return c, nil
+		}
+		// stale daemon.json — dead daemon; drop and respawn
+		if p, err := daemonInfoPath(); err == nil {
+			os.Remove(p)
+		}
+	}
+	if err := spawnDaemon(); err != nil {
+		return nil, err
+	}
+	if err := waitForDaemon(8 * time.Second); err != nil {
+		return nil, err
+	}
+	return Dial()
+}
+
 func (c *Client) do(method, path string, body, out any) error {
 	var rdr io.Reader
 	if body != nil {
