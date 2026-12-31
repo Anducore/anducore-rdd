@@ -1,0 +1,56 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            tags: cmount
+          - os: ubuntu-latest
+            tags: cmount
+          - os: macos-latest
+            tags: ""        # no FUSE headers available; stub backend
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27"
+          cache: true
+
+      - name: Install FUSE dev headers (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libfuse-dev
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: gofmt check
+        run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+
+      - name: Build (all packages)
+        run: go build ./...
+
+      - name: Build binaries
+        run: |
+          if [ -n "${{ matrix.tags }}" ]; then
+            if [ "${{ runner.os }}" = "Windows" ]; then
+              export CGO_CFLAGS="-DFUSE_USE_VERSION=28 -I$PWD/third_party/winfsp/inc/fuse"
+            fi
+            go build -tags ${{ matrix.tags }} -o bin/rdd-daemon ./cmd/rdd-daemon
+          else
+            go build -o bin/rdd-daemon ./cmd/rdd-daemon
+          fi
+          go build -o bin/rdd ./cmd/rdd
+          ls -la bin/
+
+      - name: Test
+        run: go test ./...

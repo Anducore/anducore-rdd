@@ -1,13 +1,106 @@
 // Command rdd-daemon is the system service that owns remote connections
 // and filesystem mounts on behalf of all users of the machine.
+//
+// Build with -tags cmount and CGO enabled to get real mount support.
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/rclone/rclone/fs/config/obscure"
+
+	"github.com/Superard/anducore-rdd/internal/mount"
+	_ "github.com/Superard/anducore-rdd/internal/providers" // register rclone backends
 )
 
 func main() {
-	fmt.Fprintln(os.Stderr, "rdd-daemon: scaffold only — service manager, IPC and mount engine not implemented yet")
-	os.Exit(1)
+	if len(os.Args) < 2 {
+		usage()
+		os.Exit(2)
+	}
+	switch os.Args[1] {
+	case "mount":
+		if err := cmdMount(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "rdd-daemon:", err)
+			os.Exit(1)
+		}
+	case "version", "--version", "-v":
+		fmt.Println("rdd-daemon 0.1.0-dev")
+	case "obscure":
+		if len(os.Args) != 3 {
+			fmt.Fprintln(os.Stderr, "usage: rdd-daemon obscure <password>")
+			os.Exit(2)
+		}
+		fmt.Println(obscure.MustObscure(os.Args[2]))
+	default:
+		usage()
+		os.Exit(2)
+	}
+}
+
+// cmdMount mounts one remote and blocks until interrupted.
+// Temporary debug entry point until the IPC layer lands.
+//
+//	rdd-daemon mount <remote> <mountpoint> [-volname NAME] [-ro] [-net] [-cache MODE]
+func cmdMount(args []string) error {
+	var spec mount.Spec
+	var point string
+	positional := 0
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "-volname":
+			i++
+			spec.VolumeName = args[i]
+		case "-ro":
+			spec.ReadOnly = true
+		case "-net":
+			spec.NetworkMode = true
+		case "-cache":
+			i++
+			spec.CacheMode = args[i]
+		default:
+			if positional == 0 {
+				spec.Remote = args[i]
+			} else {
+				point = args[i]
+			}
+			positional++
+		}
+	}
+	if positional < 2 {
+		return fmt.Errorf("usage: rdd-daemon mount <remote> <mountpoint> [-volname NAME] [-ro] [-net] [-cache MODE]")
+	}
+	spec.ID = "manual"
+	spec.MountPoint = point
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	mgr := mount.NewManager()
+	info, err := mgr.Mount(ctx, spec)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("mounted %q at %s (volume %q) — Ctrl+C to unmount\n", info.Remote, info.MountPoint, info.VolumeName)
+
+	<-ctx.Done()
+	stop()
+	fmt.Println("unmounting...")
+	return mgr.Unmount(spec.ID)
+}
+
+func usage() {
+	fmt.Println(`rdd-daemon — Remote Data Drive system service
+
+Usage:
+  rdd-daemon mount <remote> <mountpoint> [-volname NAME] [-ro] [-net] [-cache MODE]
+  rdd-daemon obscure <password>  obscure a password for connection strings
+  rdd-daemon version
+
+remote is an rclone remote spec: a local path, a configured "name:path",
+or a connection string like ":sftp,host=h,user=u,pass=OBSCURED:/path"`)
 }

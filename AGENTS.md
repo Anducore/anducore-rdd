@@ -37,6 +37,7 @@ Referência de mercado: **RaiDrive**. Não copiar! (ver §6).
 | 2026-12-31 | **Licença: Open Source (GPLv3)** | Permite usar WinFsp (GPLv3) sem custo de licença comercial. Se mudar para closed-source, comprar licença WinFsp (~USD 490/dev/ano — confirmar valor atual). |
 | 2026-12-31 | **MVP: Windows primeiro** | Maior mercado do nicho (público RaiDrive). Arquitetura cross-platform desde o início, mas Linux/macOS entram após validação. |
 | 2026-12-31 | **Repo: github.com/Superard/anducore-rdd** | Público, branch `main`. `gh` autenticado como Superard, git ops via SSH. Identidade de commit local: `Andre Ricardo Duarte <support@anducore.com>`. |
+| 2026-12-31 | **Integração rclone: biblioteca embutida (opção A)** — CONFIRMADA | Spike validou mount local e remoto (SFTP) end-to-end. Ver §3.1. |
 
 ## 2.1 Ambiente de desenvolvimento (máquina Windows de andre)
 
@@ -56,23 +57,29 @@ Referência de mercado: **RaiDrive**. Não copiar! (ver §6).
 | Node | 26.15.1 | para frontend Wails depois |
 | Wails CLI | — | instalar quando chegar na Fase da GUI: `go install github.com/wailsapp/wails/v2/cmd/wails@latest` |
 
-**WinFsp dev files — descoberta importante:** o MSI do WinFsp instalado pelo
-winget NÃO inclui headers/libs (só runtime). Extrair sem elevação com:
-`msiexec /a winfsp.msi /qn TARGETDIR=<dir>` → copiar `DYNAMIC\inc` e
-`DYNAMIC\lib`. (msiexec /i é bloqueado por política sem admin.)
+**WinFsp dev files — descobertas importantes:**
 
-**Build CGO no Windows — variáveis obrigatórias nesta máquina** (cgofuse
-inclui `<fuse_common.h>`, portanto o -I aponta para `inc\fuse`, não `inc`):
+- O MSI do WinFsp instalado pelo winget NÃO inclui headers (só runtime).
+  Extrair sem elevação: `msiexec /a winfsp.msi /qn TARGETDIR=<dir>` →
+  `DYNAMIC\inc`. (`msiexec /i` é bloqueado por política sem admin.)
+- **cgofuse não linka contra winfsp-x64.lib** — carrega a DLL em runtime.
+  Apenas os *headers* são necessários para compilar.
+- Headers vendored em `third_party/winfsp/inc/` (mesma licença GPLv3) →
+  qualquer clone compila sem instalar o SDK; runtime ainda exige WinFsp
+  instalado (instalador do app deve bundlá-lo).
+- `-I` para MinGW gcc deve ser path Windows (`C:/...`), não MSYS (`/c/...`).
+  `scripts/dev-env.sh` resolve via `cygpath -m`.
+
+**Build CGO no Windows nesta máquina:**
 
 ```sh
-export PATH="/c/Users/andre/AppData/Local/Microsoft/WinGet/Packages/BrechtSanders.WinLibs.POSIX.UCRT_Microsoft.Winget.Source_8wekyb3d8bbwe/mingw64/bin:$PATH"
-export CGO_ENABLED=1
-export CGO_CFLAGS="-IC:/Users/andre/opt/winfsp/inc/fuse"
-export CGO_LDFLAGS="-LC:/Users/andre/opt/winfsp/lib -lwinfsp-x64"
+source scripts/dev-env.sh   # gcc + WinFsp bin + CGO_CFLAGS (third_party)
+go build -tags cmount -o bin/rdd-daemon.exe ./cmd/rdd-daemon
 ```
 
-Verificado 2026-12-31: `github.com/winfsp/cgofuse v1.6.0` compila e roda com
-essa config. |
+O build tag `cmount` é OBRIGATÓRIO (o pacote `cmd/cmount` do rclone só
+compila com ele). Sem o tag, `internal/mount` usa stub → mounts falham com
+`ErrNoMountSupport`. |
 
 ## 3. Arquitetura
 
@@ -108,13 +115,45 @@ essa config. |
 2. **GUI** — Wails: gerenciar contas (OAuth), criar/configurar montagens,
    status, logs, preferências.
 3. **CLI `rdd`** — mesmo IPC do daemon; útil p/ scripts, headless e CI.
-4. **Integração rclone** — avaliar duas abordagens (decidir na Fase 0):
-   - **A:** importar `github.com/rclone/rclone/...` como biblioteca e usar
-     `github.com/winfsp/cgofuse` diretamente → controle fino, maior acoplamento
-     às APIs internas do rclone.
-   - **B:** embutir/acompanhar binário rclone e controlar via `rclone rc`
-     (HTTP API) → isolamento, upgrade fácil, menos controle. *(Verificar
-     `rclone/librclone`, que expõe interface de biblioteca oficial.)*
+4. **Integração rclone — DECIDIDO: biblioteca embutida (opção A).**
+   Verificado por spike em 2026-12-31 (mount local + SFTP real funcionando).
+   Reutiliza `vfs` + `mountlib` do rclone: todo o motor de VFS, cache e os
+   ~70 backends vêm de graça.
+
+### 3.1 Spike — como montar com rclone como lib (receita validada)
+
+```go
+import (
+    _ "github.com/rclone/rclone/cmd/cmount"   // registra MountFn (precisa -tags cmount)
+    "github.com/rclone/rclone/cmd/mountlib"
+    "github.com/rclone/rclone/fs"
+    "github.com/rclone/rclone/vfs/vfscommon"
+)
+
+f, _ := fs.NewFs(ctx, remote)               // remote: path | "name:path" | ":sftp,...:/"
+mountOpt := mountlib.Opt                    // defaults carregados no init()
+mountOpt.VolumeName = "..."
+vfsOpt := vfscommon.Opt                     // idem (RegisterGlobalOptions aplica defaults)
+_, mountFn := mountlib.ResolveMountMethod("cmount")
+mnt := mountlib.NewMountPoint(mountFn, "T:", f, &mountOpt, &vfsOpt)
+mnt.Ctx = ctx
+mnt.Mount()      // retorna quando o mountpoint está ativo
+mnt.Unmount()    // desmonta
+```
+
+- Remotes ad-hoc via **connection string**: `:sftp,host=H,port=22,user=U,pass=OBSC:/path`
+  — senha precisa estar "obscured" (`rdd-daemon obscure <senha>` gera).
+- `"*"` como mountpoint → WinFsp auto-atribui letra livre.
+- `mountOpt.NetworkMode=true` → aparece como unidade de rede; `false` → disco.
+- Kill no processo desmonta limpo (WinFsp destaca o volume).
+- Binário daemon ≈ **79 MB** com 10 backends importados (rclone é grande;
+  avaliar `--ldflags -s -w`, já aplicado; ou reduzir lista de backends).
+- Testado: `test.rebex.net` (SFTP público, demo/password) montou e leu
+  `readme.txt` pelo drive `U:`.
+- ⚠️ SFTP: rclone alerta "No host key validation" — para produção exigir
+  `known_hosts_file` ou `sftp-pin-host-key` (TODO segurança).
+- ⚠️ cgofuse inicia um "service" WinFsp interno por mount — o nome do serviço
+  deriva do nome do binário (apareceu "The service rdd-daemon has been started").
 
 ### Notas de montagem por plataforma (para não redescobrir)
 
@@ -177,8 +216,9 @@ essa config. |
 
 ## 7. Roadmap
 
-- **Fase 0 — Fundação:** repo git, monorepo Go, decisão A/B de integração
-  rclone (§3), spike: montar 1 pasta local via cgofuse no Windows.
+- **Fase 0 — Fundação ✅ (2026-12-31):** repo git, monorepo Go, decisão A
+  (rclone embutido), spike validado: mount local `T:` e SFTP remoto `U:`
+  com leitura/escrita. `internal/mount` (Manager) funcional.
 - **Fase 1 — MVP Windows:** daemon + mount SMB/SFTP/FTP + letra de unidade
   por usuário; CLI mínimo; GUI de conexões; cofre de credenciais.
 - **Fase 2 — Nuvem + modo disco:** OAuth (OneDrive, GDrive, Mega, SharePoint);
@@ -214,15 +254,20 @@ RDD/
 ## 9. Comandos
 
 ```sh
-go build ./...        # compila tudo (sem CGO até o mount engine chegar)
-go vet ./...          # lint básico
-gofmt -l .            # deve imprimir nada
-go test ./...         # testes
-make build            # binários em bin/
+source scripts/dev-env.sh   # Windows/git-bash: gcc, WinFsp bin, CGO flags
+
+go build ./...                                          # compila tudo (stub mount)
+go build -tags cmount -o bin/rdd-daemon ./cmd/rdd-daemon # daemon c/ mount real
+go build -o bin/rdd ./cmd/rdd                            # CLI
+go vet ./... && gofmt -l . && go test ./...              # checks
+make build                                              # idem (unix)
+
+# teste manual de mount (WinFsp instalado):
+bin/rdd-daemon mount C:\alguma\pasta T: -volname Teste
+bin/rdd-daemon mount ":sftp,host=test.rebex.net,user=demo,pass=$(bin/rdd-daemon obscure password):/" U: -net
 ```
 
-Com CGO/WinFsp (mount engine no Windows): exportar antes as variáveis da
-§2.1.
+CI: `.github/workflows/ci.yml` — windows+ubuntu com `cmount`, macOS stub.
 
 ## 10. Riscos e pontos abertos
 
@@ -230,7 +275,8 @@ Com CGO/WinFsp (mount engine no Windows): exportar antes as variáveis da
       resolvido pela escolha GPLv3 do projeto (revisitar se mudar p/ comercial).
 - [ ] macFUSE: licença restringe redistribuição comercial; OSS ok? Avaliar
       FUSE-T como caminho principal no macOS.
-- [ ] rclone embutido como lib (A) vs `rclone rc` subprocesso (B) — spike Fase 0.
+- [x] rclone embutido como lib (A) vs `rclone rc` subprocesso (B) —
+      **decidido: A**, validado por spike (§3.1).
 - [ ] OAuth: criar e aprovar apps Anducore no Google Cloud e Entra ID
       (verificação de app Google pode levar semanas — iniciar cedo).
 - [ ] Assinatura de código: custos de certificado Authenticode + Apple
