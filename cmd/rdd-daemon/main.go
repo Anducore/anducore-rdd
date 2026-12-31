@@ -13,9 +13,11 @@ import (
 
 	"github.com/rclone/rclone/fs/config/obscure"
 
+	"github.com/Superard/anducore-rdd/internal/config"
 	"github.com/Superard/anducore-rdd/internal/ipc"
 	"github.com/Superard/anducore-rdd/internal/mount"
 	"github.com/Superard/anducore-rdd/internal/providers" // registers rclone backends
+	"github.com/Superard/anducore-rdd/internal/service"
 )
 
 func main() {
@@ -25,7 +27,12 @@ func main() {
 	}
 	switch os.Args[1] {
 	case "serve":
-		if err := cmdServe(); err != nil {
+		if err := cmdServe(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "rdd-daemon:", err)
+			os.Exit(1)
+		}
+	case "service":
+		if err := cmdService(os.Args[2:]); err != nil {
 			fmt.Fprintln(os.Stderr, "rdd-daemon:", err)
 			os.Exit(1)
 		}
@@ -100,29 +107,88 @@ func cmdMount(args []string) error {
 }
 
 // cmdServe runs the IPC API server until interrupted.
-func cmdServe() error {
-	store, err := providers.NewStore()
+// --system uses the machine-wide data dir (ProgramData) — for the
+// system service "local disk" mode.
+func cmdServe(args []string) error {
+	system := false
+	for _, a := range args {
+		if a == "--system" {
+			system = true
+		} else {
+			return fmt.Errorf("unknown serve flag %q", a)
+		}
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return serveAll(ctx, system)
+}
+
+// serveAll is shared between interactive serve and Windows service run.
+func serveAll(ctx context.Context, system bool) error {
+	var store *providers.Store
+	var err error
+	if system {
+		p, perr := config.SystemFile("connections.json")
+		if perr != nil {
+			return perr
+		}
+		store = providers.NewStoreAt(p)
+	} else {
+		store, err = providers.NewStore()
+	}
 	if err != nil {
 		return err
 	}
 	mgr := mount.NewManager()
 	srv := ipc.NewServer(mgr, store)
+	srv.SetSystemMode(system)
 	if err := srv.Listen(); err != nil {
 		return err
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	fmt.Printf("rdd-daemon %s listening on %s — Ctrl+C to stop\n", ipc.Version, srv.Addr())
+	fmt.Printf("rdd-daemon %s listening on %s (system=%v)\n", ipc.Version, srv.Addr(), system)
 	return srv.Serve(ctx)
+}
+
+// cmdService manages the OS service: install/remove/run (Windows).
+func cmdService(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: rdd-daemon service <install|remove|run>")
+	}
+	switch args[0] {
+	case "install":
+		if err := service.Install(); err != nil {
+			return err
+		}
+		fmt.Println("service installed:", service.Name)
+		return nil
+	case "remove":
+		if err := service.Remove(); err != nil {
+			return err
+		}
+		fmt.Println("service removed:", service.Name)
+		return nil
+	case "run":
+		if !service.IsService() {
+			return fmt.Errorf("service run must be started by the service manager")
+		}
+		return service.Run(func(ctx context.Context) error {
+			// system mode: mounts visible to all users, data in ProgramData
+			return serveAll(ctx, true)
+		})
+	default:
+		return fmt.Errorf("unknown service subcommand %q", args[0])
+	}
 }
 
 func usage() {
 	fmt.Println(`rdd-daemon — Remote Data Drive system service
 
 Usage:
-  rdd-daemon serve   run the IPC API server (mounts, connections)
+  rdd-daemon serve [--system]     run the IPC API server (mounts, connections)
+  rdd-daemon service install      register the system service (admin)
+  rdd-daemon service remove       unregister the system service (admin)
+  rdd-daemon service run          invoked by the service manager
   rdd-daemon mount <remote> <mountpoint> [-volname NAME] [-ro] [-net] [-cache MODE]
   rdd-daemon obscure <password>  obscure a password for connection strings
   rdd-daemon version

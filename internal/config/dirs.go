@@ -37,3 +37,31 @@ func File(name string) (string, error) {
 	}
 	return filepath.Join(d, name), nil
 }
+
+var (
+	sysDirOnce sync.Once
+	sysDir     string
+	sysDirErr  error
+)
+
+// SystemDir returns (and creates) the machine-wide RDD data dir, used
+// when the daemon runs as a system service ("local disk" mode):
+// Windows %ProgramData%\Anducore\RDD, Linux /var/lib/anducore-rdd,
+// macOS /Library/Application Support/Anducore/RDD.
+func SystemDir() (string, error) {
+	sysDirOnce.Do(func() {
+		base := systemBase()
+		sysDir = filepath.Join(base, "Anducore", "RDD")
+		sysDirErr = os.MkdirAll(sysDir, 0o755)
+	})
+	return sysDir, sysDirErr
+}
+
+// SystemFile returns a path inside SystemDir.
+func SystemFile(name string) (string, error) {
+	d, err := SystemDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(d, name), nil
+}

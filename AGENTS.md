@@ -176,6 +176,27 @@ mnt.Unmount()    // desmonta
   "disco local" (daemon como SYSTEM), endurecer: named pipe com ACL /
   verificar PID+token assinado.
 
+### 3.3 Modo sistema ("disco local") — implementado (esqueleto)
+
+- `internal/config`: `SystemDir()` → `%ProgramData%\Anducore\RDD` (Win),
+  `/var/lib` (Linux), `/Library/Application Support` (macOS).
+- `rdd-daemon serve --system` → daemon.json + connections.json no
+  SystemDir (visível a todos os usuários).
+- `internal/service` (Windows): `service install` registra serviço
+  `AnducoreRDD` (auto-start, SCM roda `service run`); `service run` usa
+  `svc.IsWindowsService` + `svc.Run` sobre `serveAll(ctx, system=true)`.
+  Requer admin para install/remove.
+- Auto-spawn por usuário: `rdd` CLI chama `ipc.DialOrSpawn()` — sobe
+  `rdd-daemon serve` detached (modo por-usuário) quando não há daemon.
+  Stale daemon.json é detectado via probe e substituído.
+- ⚠️ Pendente modo sistema: segredos no vault ficam por-conta — serviço
+  SYSTEM tem Credential Manager próprio; perfis/segredos devem ser
+  criados via API do daemon SYSTEM (GUI fará isso) — documentar para
+  usuários não editarem connections.json manualmente.
+- ⚠️ Mount como SYSTEM: WinFsp deve apresentar o volume no namespace
+  global para "Local Disk" de verdade — `mountOpt` extra pode ser
+  necessário (avaliar `-o VolumePrefix=` / WinFsp Launcher).
+
 ### Notas de montagem por plataforma (para não redescobrir)
 
 - **Windows:** WinFsp via cgofuse. WinFsp suporta dois "sabores" de volume:

@@ -24,11 +24,12 @@ const Version = "0.1.0-dev"
 
 // Server is the daemon-side IPC endpoint.
 type Server struct {
-	mgr   *mount.Manager
-	store *providers.Store
-	srv   *http.Server
-	ln    net.Listener
-	token string
+	mgr    *mount.Manager
+	store  *providers.Store
+	srv    *http.Server
+	ln     net.Listener
+	token  string
+	system bool // machine-wide mode ("local disk"): daemon.json in SystemDir
 }
 
 // NewServer builds the API server over the given mount manager and
@@ -67,7 +68,7 @@ func (s *Server) Listen() error {
 		PID:     os.Getpid(),
 		Version: Version,
 	}
-	path, err := daemonInfoPath()
+	path, err := s.daemonInfoPath()
 	if err != nil {
 		ln.Close()
 		return err
@@ -94,6 +95,18 @@ func (s *Server) Handler() http.Handler { return s.srv.Handler }
 // SetToken overrides the auth token (tests).
 func (s *Server) SetToken(t string) { s.token = t }
 
+// SetSystemMode makes the daemon write daemon.json to the machine-wide
+// dir (ProgramData) instead of the per-user dir — for the system service.
+func (s *Server) SetSystemMode(v bool) { s.system = v }
+
+// daemonInfoPath picks the per-user or machine-wide discovery file.
+func (s *Server) daemonInfoPath() (string, error) {
+	if s.system {
+		return config.SystemFile("daemon.json")
+	}
+	return daemonInfoPath()
+}
+
 // Serve runs until ctx is cancelled, then unmounts everything and
 // removes daemon.json.
 func (s *Server) Serve(ctx context.Context) error {
@@ -107,7 +120,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	if errors.Is(err, http.ErrServerClosed) {
 		err = nil
 	}
-	if p, perr := daemonInfoPath(); perr == nil {
+	if p, perr := s.daemonInfoPath(); perr == nil {
 		os.Remove(p)
 	}
 	for _, m := range s.mgr.List() {
