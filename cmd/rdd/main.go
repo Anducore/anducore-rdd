@@ -103,6 +103,8 @@ func cmdMount(args []string) error {
 			req.NetworkMode = true
 		case "--id":
 			req.ID = v()
+		case "--save":
+			req.Persist = true
 		default:
 			positional = append(positional, args[i])
 		}
@@ -253,5 +255,6 @@ Usage:
   rdd conn remove <name>
   rdd version
 
-Mount flags: --volname NAME  --ro  --net  --cache off|minimal|writes|full  --id ID`)
+Mount flags: --volname NAME  --ro  --net  --cache off|minimal|writes|full  --id ID  --save
+  --save persists the mount to mounts.json and remounts it on daemon start`)
 }

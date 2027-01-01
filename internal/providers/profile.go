@@ -72,7 +72,7 @@ func passwordFields(backendType string) map[string]bool {
 // escapeValue quotes a value per rclone connection-string syntax:
 // values containing , ' or = are wrapped in single quotes, ' escaped as ”.
 func escapeValue(v string) string {
-	if !strings.ContainsAny(v, ",'=") && strings.TrimSpace(v) == v {
+	if !strings.ContainsAny(v, ":,/='\"") && strings.TrimSpace(v) == v {
 		return v
 	}
 	return "'" + strings.ReplaceAll(v, "'", "''") + "'"

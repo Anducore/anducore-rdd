@@ -142,12 +142,25 @@ func serveAll(ctx context.Context, system bool) error {
 	mgr := mount.NewManager()
 	srv := ipc.NewServer(mgr, store)
 	srv.SetSystemMode(system)
+	mp, mperr := mountsPath(system)
+	if mperr != nil {
+		return mperr
+	}
+	srv.SetMountsFile(mp)
 	if err := srv.Listen(); err != nil {
 		return err
 	}
 
 	fmt.Printf("rdd-daemon %s listening on %s (system=%v)\n", ipc.Version, srv.Addr(), system)
 	return srv.Serve(ctx)
+}
+
+// mountsPath picks the persisted-mounts file for the current mode.
+func mountsPath(system bool) (string, error) {
+	if system {
+		return config.SystemFile("mounts.json")
+	}
+	return config.File("mounts.json")
 }
 
 // cmdService manages the OS service: install/remove/run (Windows).

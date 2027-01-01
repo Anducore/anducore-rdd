@@ -11,6 +11,8 @@ import (
 	"github.com/rclone/rclone/cmd/mountlib"
 	"github.com/rclone/rclone/fs"
 	"github.com/rclone/rclone/vfs/vfscommon"
+
+	"github.com/anducore/anducore-rdd/internal/providers"
 )
 
 // ErrNoMountSupport is returned when the binary was built without a
@@ -64,7 +66,8 @@ func (m *Manager) Mount(ctx context.Context, spec Spec) (Info, error) {
 		return Info{}, ErrNoMountSupport
 	}
 
-	f, err := fs.NewFs(ctx, spec.Remote)
+	spec.Remote = providers.SealRemote(providers.NormalizeRemote(spec.Remote))
+	f, err := fs.NewFs(ctx, providers.UnsealRemote(spec.Remote))
 	if err != nil {
 		return Info{}, fmt.Errorf("mount %q: open remote %q: %w", spec.ID, spec.Remote, err)
 	}
@@ -105,7 +108,7 @@ func (m *Manager) Mount(ctx context.Context, spec Spec) (Info, error) {
 
 	go m.watch(spec.ID, mnt)
 
-	fs.Logf(nil, "mounted %q at %q", spec.Remote, mnt.MountPoint)
+	fs.Logf(nil, "mounted %q at %q", providers.RedactRemote(spec.Remote), mnt.MountPoint)
 	return m.infoFor(spec.ID, spec, mnt), nil
 }
 
@@ -157,7 +160,7 @@ func (m *Manager) List() []Info {
 func (m *Manager) infoFor(id string, spec Spec, mnt *mountlib.MountPoint) Info {
 	return Info{
 		ID:         id,
-		Remote:     spec.Remote,
+		Remote:     providers.RedactRemote(spec.Remote),
 		MountPoint: mnt.MountPoint,
 		VolumeName: spec.VolumeName,
 		MountedOn:  mnt.MountedOn,

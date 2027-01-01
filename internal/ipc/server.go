@@ -26,12 +26,13 @@ const Version = "0.1.0-dev"
 
 // Server is the daemon-side IPC endpoint.
 type Server struct {
-	mgr    *mount.Manager
-	store  *providers.Store
-	srv    *http.Server
-	ln     net.Listener
-	token  string
-	system bool // machine-wide mode ("local disk"): daemon.json in SystemDir
+	mgr        *mount.Manager
+	store      *providers.Store
+	srv        *http.Server
+	ln         net.Listener
+	token      string
+	system     bool   // machine-wide mode ("local disk"): daemon.json in SystemDir
+	mountsFile string // persisted mounts remounted on start
 }
 
 // NewServer builds the API server over the given mount manager and
@@ -102,6 +103,10 @@ func (s *Server) SetToken(t string) { s.token = t }
 // dir (ProgramData) instead of the per-user dir — for the system service.
 func (s *Server) SetSystemMode(v bool) { s.system = v }
 
+// SetMountsFile enables mount persistence: requests with persist=true are
+// appended here and remounted on the next daemon start.
+func (s *Server) SetMountsFile(path string) { s.mountsFile = path }
+
 // daemonInfoPath picks the per-user or machine-wide discovery file.
 func (s *Server) daemonInfoPath() (string, error) {
 	if s.system {
@@ -119,6 +124,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		defer cancel()
 		s.srv.Shutdown(shCtx)
 	}()
+	go s.remountSaved()
 	err := s.srv.Serve(s.ln)
 	if errors.Is(err, http.ErrServerClosed) {
 		err = nil
@@ -174,11 +180,45 @@ func (s *Server) hMount(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid JSON: "+err.Error())
 		return
 	}
-	if req.MountPoint == "" {
-		writeError(w, http.StatusBadRequest, "mountpoint required")
+	if err := req.validate(); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	info, err := s.doMount(r.Context(), req)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	if req.Persist {
+		s.saveMount(req)
+	}
+	writeJSON(w, http.StatusCreated, MountResponse{Mount: info})
+}
 
+func (s *Server) hUnmount(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.mgr.Unmount(id); err != nil {
+		writeError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	s.dropMount(id)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// validate checks a MountRequest for required fields (HTTP 400-level).
+func (req *MountRequest) validate() error {
+	if req.MountPoint == "" {
+		return errors.New("mountpoint required")
+	}
+	if req.Remote == "" && req.Connection == "" {
+		return errors.New("remote or connection required")
+	}
+	return nil
+}
+
+// doMount resolves the request into a mount.Spec and mounts it.
+// Call validate() first for client-facing error codes.
+func (s *Server) doMount(ctx context.Context, req MountRequest) (mount.Info, error) {
 	spec := mount.Spec{
 		ID:          req.ID,
 		MountPoint:  req.MountPoint,
@@ -187,39 +227,112 @@ func (s *Server) hMount(w http.ResponseWriter, r *http.Request) {
 		NetworkMode: req.NetworkMode,
 		CacheMode:   req.CacheMode,
 	}
-
-	switch {
-	case req.Remote != "":
+	if req.Remote != "" {
 		spec.Remote = req.Remote
-	case req.Connection != "":
+	} else {
 		remote, err := s.remoteFor(req.Connection)
 		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
+			return mount.Info{}, err
 		}
 		spec.Remote = remote
-	default:
-		writeError(w, http.StatusBadRequest, "remote or connection required")
-		return
 	}
 	if spec.ID == "" {
 		spec.ID = spec.MountPoint
 	}
-
-	info, err := s.mgr.Mount(r.Context(), spec)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	writeJSON(w, http.StatusCreated, MountResponse{Mount: info})
+	return s.mgr.Mount(ctx, spec)
 }
 
-func (s *Server) hUnmount(w http.ResponseWriter, r *http.Request) {
-	if err := s.mgr.Unmount(r.PathValue("id")); err != nil {
-		writeError(w, http.StatusNotFound, err.Error())
+// remountSaved re-applies persisted mounts at daemon start. Failures are
+// logged but kept in the file so the next start retries.
+func (s *Server) remountSaved() {
+	if s.mountsFile == "" {
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	data, err := os.ReadFile(s.mountsFile)
+	if err != nil {
+		return
+	}
+	var reqs []MountRequest
+	if err := json.Unmarshal(data, &reqs); err != nil {
+		log.Printf("corrupt mounts file %s: %v", s.mountsFile, err)
+		return
+	}
+	for _, req := range reqs {
+		if err := req.validate(); err != nil {
+			log.Printf("remount %q skipped: %v", req.ID, err)
+			continue
+		}
+		if _, err := s.doMount(context.Background(), req); err != nil {
+			log.Printf("remount %q at %q failed: %v", req.ID, req.MountPoint, err)
+		}
+	}
+}
+
+// saveMount appends/replaces a persisted mount request. Raw remote
+// specs are sealed so embedded credentials never sit plaintext on disk
+// (conn mounts only store the connection name — secrets stay in vault).
+func (s *Server) saveMount(req MountRequest) {
+	if s.mountsFile == "" {
+		return
+	}
+	reqs := s.readMounts()
+	id := req.ID
+	if id == "" {
+		id = req.MountPoint
+	}
+	req.ID = id
+	if req.Remote != "" {
+		req.Remote = providers.SealRemote(providers.NormalizeRemote(req.Remote))
+	}
+	out := reqs[:0]
+	for _, r := range reqs {
+		if r.ID != id {
+			out = append(out, r)
+		}
+	}
+	out = append(out, req)
+	s.writeMounts(out)
+}
+
+// dropMount removes a persisted mount request by id.
+func (s *Server) dropMount(id string) {
+	if s.mountsFile == "" {
+		return
+	}
+	reqs := s.readMounts()
+	out := reqs[:0]
+	for _, r := range reqs {
+		if r.ID != id {
+			out = append(out, r)
+		}
+	}
+	if len(out) != len(reqs) {
+		s.writeMounts(out)
+	}
+}
+
+func (s *Server) readMounts() []MountRequest {
+	var reqs []MountRequest
+	if s.mountsFile == "" {
+		return reqs
+	}
+	if data, err := os.ReadFile(s.mountsFile); err == nil {
+		json.Unmarshal(data, &reqs)
+	}
+	return reqs
+}
+
+func (s *Server) writeMounts(reqs []MountRequest) {
+	data, err := json.MarshalIndent(reqs, "", "  ")
+	if err != nil {
+		return
+	}
+	tmp := s.mountsFile + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+		log.Printf("write mounts file: %v", err)
+		return
+	}
+	os.Rename(tmp, s.mountsFile)
 }
 
 // remoteFor resolves a saved connection into a raw rclone remote spec,

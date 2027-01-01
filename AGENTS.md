@@ -154,8 +154,10 @@ mnt.Unmount()    // desmonta
   avaliar `--ldflags -s -w`, já aplicado; ou reduzir lista de backends).
 - Testado: `test.rebex.net` (SFTP público, demo/password) montou e leu
   `readme.txt` pelo drive `U:`.
-- ⚠️ SFTP: rclone alerta "No host key validation" — para produção exigir
-  `known_hosts_file` ou `sftp-pin-host-key` (TODO segurança).
+- ✅ SFTP host key resolvido: `providers.NormalizeRemote` injeta
+  `pin_host_key=true` (TOFU do rclone 1.76) quando o remote não traz
+  `known_hosts_file`/`host_keys`/`pin_host_key`. Usuário pode desligar com
+  `pin_host_key=false` ou usar `known_hosts_file` para validação estrita.
 - ⚠️ cgofuse inicia um "service" WinFsp interno por mount — o nome do serviço
   deriva do nome do binário (apareceu "The service rdd-daemon has been started").
 
@@ -174,6 +176,21 @@ mnt.Unmount()    // desmonta
   no vault (`conn.<nome>.<campo>`).
 - `Profile.Remote(secrets)` monta a connection string `:type,k=v,...:root`;
   campos `IsPassword` do backend são obscure() automaticamente.
+- `providers.NormalizeRemote(remote)` — funil de TODOS os remotes antes de
+  `fs.NewFs` (chamado em `mount.Manager.Mount`): obscure plaintext em campos
+  `IsPassword` (aceita `pass=senha` direto), injeta `pin_host_key` p/ SFTP,
+  re-escapa valores (url com `:` precisa aspas na entrada do usuário!).
+- `providers.SealRemote/UnsealRemote` — campos "credential-like"
+  (IsPassword ou Sensitive com nome `pass|secret|key|token|credential|private`)
+  são obscure()'d para repouso (mounts.json); Unseal restaura os Sensitivos
+  não-password antes de `fs.NewFs`. Mesmo modelo de segurança do rclone.conf.
+- `providers.RedactRemote` — mascara credenciais como `***` p/ logs/UI;
+  usado em `mount.Info.Remote` (host/user continuam visíveis).
+- ⚠️ rclone marca `IsPassword` ≠ `Sensitive`: `s3.secret_access_key` é só
+  Sensitive (vai plaintext na connstring) — por isso seal + redact existem.
+- Persistência: `rdd mount --save` → `mounts.json` (remotes selados;
+  mounts `--conn` guardam só o nome da conexão, segredos ficam no vault).
+  `serve` remonta automaticamente ao iniciar (`remountSaved`).
 - Shutdown do daemon: remove daemon.json + desmonta tudo.
 - TODO segurança IPC: hoje qualquer processo do mesmo usuário pode ler
   daemon.json e usar a API (0600 ajuda vs outros usuários). Para o modo
@@ -268,8 +285,43 @@ mnt.Unmount()    // desmonta
 - **Fase 1 — MVP Windows (parcial ✅ 2026-12-31):** daemon `serve` + IPC
   API + CLI (`status/mounts/mount/unmount/conn/backends`), mount de
   conexões salvas com segredos no vault, auto-spawn do daemon, serviço
-  Windows (esqueleto), CI verde nas 3 plataformas. Falta: GUI, OAuth,
+  Windows (esqueleto), CI verde nas 3 plataformas.
+- **Fase 1b — Provedores sem-OAuth ✅ (2026-12-31):** smoke test completo
+  com servidores de teste locais — ver §3.4. Persistência de mounts
+  (`--save` → mounts.json selado + auto-remount), obscure automático de
+  senhas em qualquer remote, SFTP TOFU (pin_host_key). Falta: GUI, OAuth,
   `service install` real (precisa admin/UAC).
+
+### 3.4 Smoke test de provedores (validado em 2026-12-31)
+
+| Provedor | Servidor de teste | Resultado |
+|---|---|---|
+| local | pasta `T:` | ✅ leitura+escrita |
+| SFTP | `test.rebex.net` demo/password → `U:` | ✅ leitura (srv read-only) |
+| FTP | `test.rebex.net` demo/password → `F:` | ✅ leitura (srv read-only) |
+| WebDAV | wsgidav 4.4.1 local :8080 (basic auth) → `W:` | ✅ leitura+escrita |
+| SMB | Samba 4.23 no WSL :4445 → `S:`/`Y:` | ✅ leitura+escrita+persist |
+| S3 | `rclone serve s3` local :9000 → `X:` | ✅ leitura |
+
+**Servidores de teste (receita p/ repetir em qualquer máquina):**
+
+- **WebDAV:** `pip install wsgidav cheroot`; config com
+  `domain_controller: wsgidav.dc.simple_dc.SimpleDomainController` +
+  `simple_dc.user_mapping."*".<user>.password` (config em
+  `C:\dev\anducore\test-shares\wsgidav.yaml`); `wsgidav -c wsgidav.yaml`.
+- **SMB:** `wsl -u root apt-get install samba`; `smb ports = 4445` no
+  smb.conf (445 já é do Windows; WSL2 encaminha localhost→WSL); criar
+  usuário + `smbpasswd -a`; `smbd -D`; share precisa de chown p/ o user
+  (senão escrita falha silenciosamente no VFS). Outbound 445 é bloqueado
+  por muitos ISPs → internet SMB falha, usar local.
+- **S3:** MinIO OSS foi ARQUIVADO (dl.min.io devolve 410) — usar
+  `rclone serve s3 <dir> --addr 127.0.0.1:9000 --auth-key KEY,SECRET`
+  (binário standalone rclone.exe) ou SeaweedFS.
+- **impacket smbserver.py:** instalável mas Defender/AV provavelmente
+  flaga como hacktool — prefira Samba no WSL.
+- ⚠️ Connstring: valores com `:` ou `/` PRECISAM de aspas
+  (`url='http://host:8080'`); escapeValue do profile cuida disso nas
+  conexões salvas, mas `rdd mount` raw depende do usuário.
 - **Fase 2 — Nuvem + modo disco:** OAuth (OneDrive, GDrive, Mega, SharePoint);
   serviço SYSTEM + montagem "disco local" para todos os usuários.
 - **Fase 3 — Linux:** port daemon (systemd, FUSE3, Secret Service), pacotes.

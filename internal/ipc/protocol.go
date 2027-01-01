@@ -24,6 +24,7 @@ type MountRequest struct {
 	ReadOnly    bool   `json:"read_only,omitempty"`
 	NetworkMode bool   `json:"network_mode,omitempty"`
 	CacheMode   string `json:"cache_mode,omitempty"`
+	Persist     bool   `json:"persist,omitempty"` // saved to mounts.json, remounted on daemon start
 }
 
 // MountResponse returns the created mount.
