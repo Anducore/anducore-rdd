@@ -41,7 +41,20 @@ bin/rdd mounts
 bin/rdd unmount U:
 bin/rdd status
 bin/rdd backends                                 # provider option metadata
+
+# raw remote (no saved connection) — plaintext passwords are
+# auto-obscured; quote values that contain : or /
+bin/rdd mount ":sftp,host=test.rebex.net,user=demo,pass=password:" V:
+
+# --save persists the mount (credentials sealed) and re-mounts it
+# automatically when the daemon starts
+bin/rdd mount --conn rebex U: --save
 ```
+
+Validated providers (no OAuth needed): **local, SMB, SFTP, FTP, FTPS,
+WebDAV, S3** (tested against local Samba/wsgidav/rclone-serve-s3 servers).
+Cloud providers (OneDrive, Google Drive, SharePoint…) come in Fase 2 and
+need Anducore OAuth app registration.
 
 ## System service (local disk mode)
 
