@@ -56,6 +56,27 @@ WebDAV, S3** (tested against local Samba/wsgidav/rclone-serve-s3 servers).
 Cloud providers (OneDrive, Google Drive, SharePoint…) come in Fase 2 and
 need Anducore OAuth app registration.
 
+## Install (Windows)
+
+Download `rdd-setup-<ver>.exe` or `rdd_windows_amd64.zip` from
+[Releases](https://github.com/Anducore/anducore-rdd/releases). The
+installer is per-user (no admin), puts the binaries on your PATH and
+optionally starts `rdd-tray` at logon. WinFsp must be installed
+(`winget install WinFsp.WinFsp`).
+
+`rdd-tray` shows daemon status, active mounts (click to unmount) and an
+update indicator.
+
+## Updates
+
+The daemon checks GitHub Releases every 24h. When a newer version
+exists, `rdd status` and the tray menu show it:
+
+```sh
+bin/rdd update --check   # just check
+bin/rdd update           # download, verify sha256, swap, restart daemon
+```
+
 ## System service (local disk mode)
 
 ```sh
@@ -69,6 +90,9 @@ bin/rdd-daemon serve --system     # manual system-mode run (ProgramData)
 ```
 cmd/rdd         CLI client
 cmd/rdd-daemon  daemon/service (mount engine, IPC API, credentials)
+cmd/rdd-tray    system tray app (Windows)
+installer/      Inno Setup script (per-user install)
+internal/updater  self-update from GitHub Releases
 internal/
   mount         MountManager (rclone vfs + mountlib, cmount build tag)
   providers     connection profiles + rclone backend registration
