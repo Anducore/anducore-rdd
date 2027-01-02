@@ -3,7 +3,10 @@
 // Loopback HTTP on 127.0.0.1 + random bearer token in daemon.json.
 package ipc
 
-import "github.com/anducore/anducore-rdd/internal/mount"
+import (
+	"github.com/anducore/anducore-rdd/internal/mount"
+	"github.com/anducore/anducore-rdd/internal/updater"
+)
 
 // DaemonInfo is written to daemon.json while the daemon runs;
 // clients read it to find the address and token.
@@ -34,9 +37,10 @@ type MountResponse struct {
 
 // StatusResponse describes daemon health and mounts.
 type StatusResponse struct {
-	Version string       `json:"version"`
-	PID     int          `json:"pid"`
-	Mounts  []mount.Info `json:"mounts"`
+	Version string        `json:"version"`
+	PID     int           `json:"pid"`
+	Mounts  []mount.Info  `json:"mounts"`
+	Update  *updater.Info `json:"update,omitempty"`
 }
 
 // ConnectionRequest creates/updates a saved connection profile.

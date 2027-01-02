@@ -191,6 +191,29 @@ mnt.Unmount()    // desmonta
 - Persistência: `rdd mount --save` → `mounts.json` (remotes selados;
   mounts `--conn` guardam só o nome da conexão, segredos ficam no vault).
   `serve` remonta automaticamente ao iniciar (`remountSaved`).
+- **Auto-update (2027-01-02):** `internal/updater` + `internal/version`
+  (versão injetada por `-ldflags -X` nos builds de release).
+  - Check: GET api.github.com/repos/Anducore/anducore-rdd/releases/latest
+    a cada 24h + na subida do daemon; cache em `update.json`.
+  - Indicador: `update` em `/v1/status` + `rdd status` + item de menu no
+    `rdd-tray` ("Update available: vX" aparece quando `update.available`).
+  - Apply: `rdd update` / `POST /v1/update` → baixa asset
+    `rdd_<goos>_<goarch>.zip|tar.gz` da release, verifica sha256 contra
+    `checksums.txt` da release, extrai em `<datadir>/update-staging` e
+    lança o NOVO `rdd-daemon apply-update --target <instdir> --pid <pid>
+    --staging <dir> -- serve [...]`. O helper espera o daemon sair
+    (waitExit), move binários com backup `.old` e roda `serve` de novo.
+    Staging é limpo no próximo boot (helper não apaga o próprio exe).
+  - Assets publicados pelo workflow `.github/workflows/release.yml`
+    em tags `v*`: windows/amd64+linux/amd64+darwin/arm64 + checksums.txt.
+- **Tray (`cmd/rdd-tray`, Windows):** getlantern/systray — status do
+  daemon, lista de mounts (clique desmonta), indicador de update,
+  abrir pasta de dados, parar daemon, sair. Ícone `cmd/rdd-tray/icon.ico`
+  (PNG-in-ICO gerado). Stub `main_other.go` p/ build passar nas 3 plataformas.
+- **Instalador:** `installer/rdd.iss` (Inno Setup 6, `PrivilegesRequired=lowest`)
+  instala em `%LOCALAPPDATA%\Programs\Anducore\RDD`, PATH do usuário, autostart
+  do tray no logon, alerta se WinFsp ausente. Build: `ISCC.exe installer/rdd.iss`
+  → `dist/rdd-setup-<ver>.exe`.
 - Shutdown do daemon: remove daemon.json + desmonta tudo.
 - TODO segurança IPC: hoje qualquer processo do mesmo usuário pode ler
   daemon.json e usar a API (0600 ajuda vs outros usuários). Para o modo

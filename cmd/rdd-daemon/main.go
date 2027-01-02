@@ -18,6 +18,7 @@ import (
 	"github.com/anducore/anducore-rdd/internal/mount"
 	"github.com/anducore/anducore-rdd/internal/providers" // registers rclone backends
 	"github.com/anducore/anducore-rdd/internal/service"
+	"github.com/anducore/anducore-rdd/internal/updater"
 )
 
 func main() {
@@ -41,8 +42,13 @@ func main() {
 			fmt.Fprintln(os.Stderr, "rdd-daemon:", err)
 			os.Exit(1)
 		}
+	case "apply-update":
+		if err := cmdApplyUpdate(os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, "rdd-daemon:", err)
+			os.Exit(1)
+		}
 	case "version", "--version", "-v":
-		fmt.Println("rdd-daemon 0.1.0-dev")
+		fmt.Println("rdd-daemon", ipc.Version)
 	case "obscure":
 		if len(os.Args) != 3 {
 			fmt.Fprintln(os.Stderr, "usage: rdd-daemon obscure <password>")
@@ -147,6 +153,11 @@ func serveAll(ctx context.Context, system bool) error {
 		return mperr
 	}
 	srv.SetMountsFile(mp)
+	if dir, derr := dataDir(system); derr == nil {
+		updater.CleanStaging(dir)
+		uf, _ := fileIn(system, "update.json")
+		srv.SetUpdateCheck(uf, dir)
+	}
 	if err := srv.Listen(); err != nil {
 		return err
 	}
@@ -157,10 +168,52 @@ func serveAll(ctx context.Context, system bool) error {
 
 // mountsPath picks the persisted-mounts file for the current mode.
 func mountsPath(system bool) (string, error) {
+	return fileIn(system, "mounts.json")
+}
+
+func fileIn(system bool, name string) (string, error) {
 	if system {
-		return config.SystemFile("mounts.json")
+		return config.SystemFile(name)
 	}
-	return config.File("mounts.json")
+	return config.File(name)
+}
+
+func dataDir(system bool) (string, error) {
+	if system {
+		return config.SystemDir()
+	}
+	return config.Dir()
+}
+
+// cmdApplyUpdate is invoked by the staged new binary: waits for the old
+// daemon to exit, swaps binaries into --target and relaunches `serve`.
+func cmdApplyUpdate(args []string) error {
+	var target, staging string
+	var pid int
+	var rest []string
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--target":
+			i++
+			target = args[i]
+		case "--staging":
+			i++
+			staging = args[i]
+		case "--pid":
+			i++
+			fmt.Sscanf(args[i], "%d", &pid)
+		case "--":
+			rest = args[i+1:]
+			i = len(args)
+		}
+	}
+	if target == "" || staging == "" || pid == 0 {
+		return fmt.Errorf("usage: rdd-daemon apply-update --target D --staging S --pid N -- <args>")
+	}
+	if len(rest) == 0 {
+		rest = []string{"serve"}
+	}
+	return updater.RunApply(target, pid, staging, rest)
 }
 
 // cmdService manages the OS service: install/remove/run (Windows).

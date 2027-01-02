@@ -15,14 +15,19 @@ import (
 
 	"github.com/rclone/rclone/fs"
 
+	"sync"
+	"sync/atomic"
+
 	"github.com/anducore/anducore-rdd/internal/config"
 	"github.com/anducore/anducore-rdd/internal/mount"
 	"github.com/anducore/anducore-rdd/internal/providers"
+	"github.com/anducore/anducore-rdd/internal/updater"
 	"github.com/anducore/anducore-rdd/internal/vault"
+	"github.com/anducore/anducore-rdd/internal/version"
 )
 
-// Version is reported via /v1/status.
-const Version = "0.1.0-dev"
+// Version is reported via /v1/status; overridden at link time.
+var Version = version.Version
 
 // Server is the daemon-side IPC endpoint.
 type Server struct {
@@ -33,6 +38,13 @@ type Server struct {
 	token      string
 	system     bool   // machine-wide mode ("local disk"): daemon.json in SystemDir
 	mountsFile string // persisted mounts remounted on start
+
+	updMu      sync.Mutex
+	upd        *updater.Info // last update check result (nil: never checked)
+	updFile    string        // cached check state (update.json)
+	updDir     string        // staging area for downloads
+	updPending atomic.Bool   // an apply is in flight; daemon exits soon
+	updExit    func()        // test seam for the post-apply exit
 }
 
 // NewServer builds the API server over the given mount manager and
@@ -48,6 +60,8 @@ func NewServer(mgr *mount.Manager, store *providers.Store) *Server {
 	mux.HandleFunc("PUT /v1/connections/{name}", s.hPutConn)
 	mux.HandleFunc("DELETE /v1/connections/{name}", s.hDelConn)
 	mux.HandleFunc("GET /v1/backends", s.hBackends)
+	mux.HandleFunc("GET /v1/update", s.hUpdateStatus)
+	mux.HandleFunc("POST /v1/update", s.hUpdateApply)
 	s.srv = &http.Server{Handler: s.auth(mux), ReadHeaderTimeout: 10 * time.Second}
 	return s
 }
@@ -107,6 +121,62 @@ func (s *Server) SetSystemMode(v bool) { s.system = v }
 // appended here and remounted on the next daemon start.
 func (s *Server) SetMountsFile(path string) { s.mountsFile = path }
 
+// SetUpdateCheck enables release checking: cached state at file,
+// download staging under dir, and a periodic check in Serve.
+func (s *Server) SetUpdateCheck(file, dir string) {
+	s.updFile = file
+	s.updDir = dir
+	s.updExit = func() { os.Exit(0) }
+	if data, err := os.ReadFile(file); err == nil {
+		var info updater.Info
+		if json.Unmarshal(data, &info) == nil {
+			s.upd = &info
+		}
+	}
+}
+
+// updateInfo returns the last known check state (may be nil).
+func (s *Server) updateInfo() *updater.Info {
+	s.updMu.Lock()
+	defer s.updMu.Unlock()
+	return s.upd
+}
+
+// checkUpdate queries GitHub once and caches the result.
+func (s *Server) checkUpdate(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	info, err := updater.Fetch(ctx, Version)
+	if err != nil {
+		info = &updater.Info{CheckedAt: time.Now(), Err: err.Error()}
+	}
+	s.updMu.Lock()
+	s.upd = info
+	s.updMu.Unlock()
+	if s.updFile != "" {
+		data, _ := json.Marshal(info)
+		os.WriteFile(s.updFile, data, 0o600)
+	}
+}
+
+// updateLoop checks at start then every updater.CheckInterval.
+func (s *Server) updateLoop(ctx context.Context) {
+	if s.updFile == "" {
+		return
+	}
+	s.checkUpdate(ctx)
+	t := time.NewTicker(updater.CheckInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			s.checkUpdate(ctx)
+		}
+	}
+}
+
 // daemonInfoPath picks the per-user or machine-wide discovery file.
 func (s *Server) daemonInfoPath() (string, error) {
 	if s.system {
@@ -125,6 +195,7 @@ func (s *Server) Serve(ctx context.Context) error {
 		s.srv.Shutdown(shCtx)
 	}()
 	go s.remountSaved()
+	go s.updateLoop(ctx)
 	err := s.srv.Serve(s.ln)
 	if errors.Is(err, http.ErrServerClosed) {
 		err = nil
@@ -167,7 +238,54 @@ func (s *Server) hStatus(w http.ResponseWriter, r *http.Request) {
 		Version: Version,
 		PID:     os.Getpid(),
 		Mounts:  s.mgr.List(),
+		Update:  s.updateInfo(),
 	})
+}
+
+// hUpdateStatus forces a fresh check and returns the result.
+func (s *Server) hUpdateStatus(w http.ResponseWriter, r *http.Request) {
+	s.checkUpdate(r.Context())
+	writeJSON(w, http.StatusOK, s.updateInfo())
+}
+
+// hUpdateApply stages the new release and exits so the helper can
+// swap binaries and restart the daemon.
+func (s *Server) hUpdateApply(w http.ResponseWriter, r *http.Request) {
+	info := s.updateInfo()
+	if info == nil || !info.Available {
+		s.checkUpdate(r.Context())
+		info = s.updateInfo()
+	}
+	if info == nil || !info.Available {
+		writeError(w, http.StatusConflict, "no update available")
+		return
+	}
+	if s.updDir == "" {
+		writeError(w, http.StatusNotImplemented, "updates not configured on this daemon")
+		return
+	}
+	if s.updPending.CompareAndSwap(false, true) {
+		args := []string{"serve"}
+		if s.system {
+			args = append(args, "--system")
+		}
+		if err := updater.Apply(r.Context(), info, s.updDir, args); err != nil {
+			s.updPending.Store(false)
+			writeError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]string{
+			"status":  "updating",
+			"version": info.Latest,
+		})
+		exit := s.updExit
+		go func() {
+			time.Sleep(500 * time.Millisecond)
+			exit()
+		}()
+		return
+	}
+	writeError(w, http.StatusConflict, "update already in progress")
 }
 
 func (s *Server) hListMounts(w http.ResponseWriter, r *http.Request) {

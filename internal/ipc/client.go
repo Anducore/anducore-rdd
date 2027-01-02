@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/anducore/anducore-rdd/internal/mount"
+	"github.com/anducore/anducore-rdd/internal/updater"
 )
 
 // Client talks to a running daemon.
@@ -154,6 +155,21 @@ func (c *Client) SaveConnection(name string, req ConnectionRequest) (*Connection
 // DeleteConnection removes a profile and its vault secrets.
 func (c *Client) DeleteConnection(name string) error {
 	return c.do("DELETE", "/v1/connections/"+name, nil, nil)
+}
+
+// UpdateStatus forces a fresh release check and returns the result.
+func (c *Client) UpdateStatus() (*updater.Info, error) {
+	var out updater.Info
+	if err := c.do("GET", "/v1/update", nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// ApplyUpdate asks the daemon to stage the update and restart itself.
+// The daemon exits right after a successful response.
+func (c *Client) ApplyUpdate() error {
+	return c.do("POST", "/v1/update", nil, nil)
 }
 
 // Backends lists registered rclone backends with their option metadata.

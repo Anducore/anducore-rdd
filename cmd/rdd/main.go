@@ -11,6 +11,7 @@ import (
 
 	"github.com/anducore/anducore-rdd/internal/ipc"
 	"github.com/anducore/anducore-rdd/internal/mount"
+	"github.com/anducore/anducore-rdd/internal/updater"
 )
 
 func main() {
@@ -39,6 +40,9 @@ func run(args []string) error {
 			return err
 		}
 		fmt.Printf("daemon %s (pid %d), %d mount(s)\n", st.Version, st.PID, len(st.Mounts))
+		if st.Update != nil && st.Update.Available {
+			fmt.Printf("update available: v%s — run `rdd update` to install\n", st.Update.Latest)
+		}
 		printMounts(st.Mounts)
 		return nil
 	case "mounts":
@@ -74,6 +78,8 @@ func run(args []string) error {
 		}
 		w.Flush()
 		return nil
+	case "update":
+		return cmdUpdate(args[1:])
 	case "help", "--help", "-h":
 		usage()
 		return nil
@@ -147,6 +153,49 @@ func cmdUnmount(args []string) error {
 	}
 	fmt.Println("unmounted", args[0])
 	return nil
+}
+
+// rdd update [--check]
+// With --check, only queries the latest release. Without it, applies
+// the update: the daemon downloads the new binaries, exits, swaps and
+// restarts itself.
+func cmdUpdate(args []string) error {
+	checkOnly := len(args) > 0 && args[0] == "--check"
+	c, err := ipc.DialOrSpawn()
+	if err != nil {
+		return err
+	}
+	info, err := c.UpdateStatus()
+	if err != nil {
+		return err
+	}
+	switch {
+	case info.Err != "":
+		return fmt.Errorf("update check failed: %s", info.Err)
+	case !info.Available:
+		fmt.Printf("up to date%s\n", latestSuffix(info))
+		return nil
+	default:
+		fmt.Printf("update available: v%s (%s)\n", info.Latest, info.URL)
+	}
+	if checkOnly {
+		return nil
+	}
+	if info.AssetURL == "" {
+		return fmt.Errorf("release v%s has no build for this platform", info.Latest)
+	}
+	if err := c.ApplyUpdate(); err != nil {
+		return err
+	}
+	fmt.Println("updating — daemon will restart on v" + info.Latest)
+	return nil
+}
+
+func latestSuffix(info *updater.Info) string {
+	if info.Latest == "" {
+		return ""
+	}
+	return " (latest release: v" + info.Latest + ")"
 }
 
 // rdd conn list
@@ -249,6 +298,7 @@ Usage:
   rdd mount <remote> <mountpoint> [flags]     mount a remote spec
   rdd mount --conn <name> <mountpoint>        mount a saved connection
   rdd unmount <id>                            unmount
+  rdd update [--check]                        check for / apply a new release
   rdd backends                                list supported providers
   rdd conn list                               list saved connections
   rdd conn add <name> -t <type> [-o k=v]... [-s k=v]...
