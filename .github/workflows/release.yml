@@ -71,7 +71,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: rdd-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: dist/*
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
           if-no-files-found: error
 
   publish:
