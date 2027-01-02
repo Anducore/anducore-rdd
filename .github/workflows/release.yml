@@ -56,7 +56,7 @@ jobs:
             go build -tags cmount -ldflags "$LDFLAGS" -o "$OUT/rdd-daemon.exe" ./cmd/rdd-daemon
             go build -ldflags "$LDFLAGS" -o "$OUT/rdd.exe" ./cmd/rdd
             go build -ldflags "$LDFLAGS -H windowsgui" -o "$OUT/rdd-tray.exe" ./cmd/rdd-tray
-            (cd "$OUT" && tar -acf "../$ASSET.zip" .)
+            (cd "$OUT" && 7z a -bd -y "../$ASSET.zip" . >/dev/null)
           else
             if [ -n "${{ matrix.tags }}" ]; then
               go build -tags cmount -ldflags "$LDFLAGS" -o "$OUT/rdd-daemon" ./cmd/rdd-daemon

@@ -229,10 +229,22 @@ func downloadAndExtract(ctx context.Context, assetURL, sumURL, staging string) e
 		return fmt.Errorf("checksum mismatch: got %s want %s", got, want)
 	}
 
-	if strings.HasSuffix(assetName(), ".zip") {
-		return unzip(tmp.Name(), staging)
+	// Detect the actual archive format — don't trust the extension.
+	hdr := make([]byte, 4)
+	f, err := os.Open(tmp.Name())
+	if err != nil {
+		return err
 	}
-	return untargz(tmp.Name(), staging)
+	f.Read(hdr)
+	f.Close()
+	switch {
+	case hdr[0] == 'P' && hdr[1] == 'K':
+		return unzip(tmp.Name(), staging)
+	case hdr[0] == 0x1f && hdr[1] == 0x8b:
+		return untargz(tmp.Name(), staging)
+	default:
+		return untar(tmp.Name(), staging) // plain tar (bsdtar quirk)
+	}
 }
 
 func fetchChecksums(ctx context.Context, url string) (map[string]string, error) {

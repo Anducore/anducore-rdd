@@ -86,6 +86,16 @@ func CleanStaging(dir string) {
 	os.RemoveAll(filepath.Join(dir, "update-staging"))
 }
 
+// untar extracts a plain tar archive's regular files into dst.
+func untar(src, dst string) error {
+	f, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return untarFrom(tar.NewReader(f), dst)
+}
+
 // untargz extracts a .tar.gz archive's regular files into dst.
 func untargz(src, dst string) error {
 	f, err := os.Open(src)
@@ -98,7 +108,10 @@ func untargz(src, dst string) error {
 		return err
 	}
 	defer gz.Close()
-	tr := tar.NewReader(gz)
+	return untarFrom(tar.NewReader(gz), dst)
+}
+
+func untarFrom(tr *tar.Reader, dst string) error {
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
